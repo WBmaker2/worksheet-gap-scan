@@ -70,6 +70,7 @@ export function AnswerReviewStep({
   const [selectedQuestionId, setSelectedQuestionId] = useState<string>('ALL');
   const [editingId, setEditingId] = useState<string | null>(null);
   const [zoomImageItem, setZoomImageItem] = useState<MaskedImageItem | null>(null);
+  const [showBackById, setShowBackById] = useState<Record<string, boolean>>({});
 
   const isMultiQuestion = questions.length > 1;
 
@@ -307,11 +308,29 @@ export function AnswerReviewStep({
                     {sheet ? (
                       <>
                         <img
-                          src={sheet.maskedDataUrl}
+                          src={
+                            showBackById[ans.anonId] && sheet.backPage
+                              ? sheet.backPage.maskedDataUrl
+                              : sheet.maskedDataUrl
+                          }
                           alt={`${ans.anonId} 마스킹 활동지`}
                           className="aspect-[4/3] w-full cursor-zoom-in bg-white object-contain"
                           onClick={() => setZoomImageItem(sheet)}
                         />
+                        {sheet.backPage && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setShowBackById((prev) => ({
+                                ...prev,
+                                [ans.anonId]: !prev[ans.anonId],
+                              }))
+                            }
+                            className="absolute top-2 left-2 rounded-lg bg-[#0f5c5c]/90 px-2.5 py-1 text-[11px] font-bold text-white shadow-xs hover:bg-[#0b4747]"
+                          >
+                            {showBackById[ans.anonId] ? '2쪽(뒷면) · 앞면 보기' : '1쪽(앞면) · 뒷면 보기'}
+                          </button>
+                        )}
                         <button
                           type="button"
                           onClick={() => setZoomImageItem(sheet)}

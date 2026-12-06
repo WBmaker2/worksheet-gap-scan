@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ChevronLeft,
   ChevronRight,
@@ -7,6 +7,7 @@ import {
   Maximize2,
   Minimize2,
   Presentation,
+  Search,
   Sparkles,
   Users,
   X,
@@ -16,6 +17,7 @@ import type {
   RemedialPackage,
   VerifiedStatsReport,
 } from '../../types/worksheet';
+import { buildDetectiveWorksheetFromClusters } from '../../services/gemini/detectiveWorksheetService';
 import { MathText } from '../common/MathText';
 import { VisualAidFigure } from '../common/VisualAidFigure';
 
@@ -38,7 +40,15 @@ export function ClassroomPresentationModal({
   const [slideIndex, setSlideIndex] = useState(0);
   const [revealed, setRevealed] = useState(false);
   const [showAnonIds, setShowAnonIds] = useState(false);
+  const [detectiveQuizMode, setDetectiveQuizMode] = useState(false);
   const [isFullscreen, setIsFullscreen] = useState(false);
+
+  const detectiveWorksheet = useMemo(
+    () =>
+      remedialPackage.detectiveWorksheet ??
+      buildDetectiveWorksheetFromClusters(examConfig, verifiedStats),
+    [remedialPackage.detectiveWorksheet, examConfig, verifiedStats],
+  );
 
   const clusterSlides = verifiedStats.clusters.map((cluster) => ({
     cluster,
@@ -134,6 +144,22 @@ export function ClassroomPresentationModal({
           </div>
 
           <div className="flex items-center gap-2">
+            <button
+              type="button"
+              data-testid="tv-detective-mode-btn"
+              onClick={() => {
+                setDetectiveQuizMode((prev) => !prev);
+                setRevealed(false);
+              }}
+              className={`inline-flex items-center gap-1 rounded-lg px-3 py-1.5 text-xs font-bold transition-colors ${
+                detectiveQuizMode
+                  ? 'bg-[#fef3c7] text-[#92400e]'
+                  : 'bg-white/15 text-white hover:bg-white/25'
+              }`}
+            >
+              <Search className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>{detectiveQuizMode ? '탐정 퀴즈 켜짐' : '탐정 퀴즈 모드'}</span>
+            </button>
             <span className="rounded-full bg-white/15 px-3 py-1 font-mono text-xs font-bold tabular-nums">
               슬라이드 {slideIndex + 1} / {totalSlides}
             </span>
@@ -227,31 +253,61 @@ export function ClassroomPresentationModal({
               </div>
 
               <div className="grid gap-6 lg:grid-cols-2">
-                {/* Left: Common Trap (always visible) */}
-                <div className="rounded-2xl border-2 border-[#fda4af] bg-white p-6">
-                  <div className="mb-3 text-base font-extrabold text-[#be123c]">
-                    익명 답안에서 자주 보인 생각
-                  </div>
-                  <div className="rounded-xl bg-[#fff1f2] p-5 text-xl leading-relaxed font-semibold text-[#1c242b]">
-                    <MathText
-                      text={
-                        activeClusterSlide.worksheet?.commonTrapBox.misconception ??
-                        activeClusterSlide.cluster.representativeExamples[0] ??
-                        ''
-                      }
-                    />
-                  </div>
-                  {activeClusterSlide.cluster.representativeExamples.length > 0 && (
-                    <div className="mt-4 space-y-2 text-base text-[#334155]">
-                      <div className="text-xs font-bold text-[#6c7682]">실제 익명 사례</div>
-                      {activeClusterSlide.cluster.representativeExamples.map((ex, i) => (
-                        <div key={i} className="rounded-lg bg-[#faf9f6] px-4 py-2.5">
-                          <MathText text={ex} />
+                {/* Left: Common Trap or Detective Case (always visible) */}
+                {(() => {
+                  const detCase = detectiveWorksheet.cases.find(
+                    (c) => c.clusterId === activeClusterSlide.cluster.clusterId,
+                  );
+                  if (detectiveQuizMode && detCase) {
+                    return (
+                      <div
+                        data-testid="tv-detective-card"
+                        className="rounded-2xl border-2 border-[#f59e0b] bg-[#fffbeb] p-6"
+                      >
+                        <div className="mb-3 flex items-center justify-between">
+                          <span className="text-base font-extrabold text-[#92400e]">
+                            🔍 사건 #{detCase.caseNumber} — {detCase.characterName}의 풀이에서 틀린 곳 찾기!
+                          </span>
                         </div>
-                      ))}
+                        <div className="rounded-xl border border-[#fde68a] bg-white p-5 text-xl leading-relaxed font-semibold text-[#1c242b]">
+                          <MathText text={detCase.fictionalWrongWork} />
+                        </div>
+                        <p className="mt-4 text-sm font-semibold text-[#78350f]">
+                          {detCase.missionPrompt}
+                        </p>
+                        <p className="mt-2 rounded-lg bg-white/80 px-3.5 py-2 text-xs font-medium text-[#92400e]">
+                          {detCase.clueHint}
+                        </p>
+                      </div>
+                    );
+                  }
+                  return (
+                    <div className="rounded-2xl border-2 border-[#fda4af] bg-white p-6">
+                      <div className="mb-3 text-base font-extrabold text-[#be123c]">
+                        익명 답안에서 자주 보인 생각
+                      </div>
+                      <div className="rounded-xl bg-[#fff1f2] p-5 text-xl leading-relaxed font-semibold text-[#1c242b]">
+                        <MathText
+                          text={
+                            activeClusterSlide.worksheet?.commonTrapBox.misconception ??
+                            activeClusterSlide.cluster.representativeExamples[0] ??
+                            ''
+                          }
+                        />
+                      </div>
+                      {activeClusterSlide.cluster.representativeExamples.length > 0 && (
+                        <div className="mt-4 space-y-2 text-base text-[#334155]">
+                          <div className="text-xs font-bold text-[#6c7682]">실제 익명 사례</div>
+                          {activeClusterSlide.cluster.representativeExamples.map((ex, i) => (
+                            <div key={i} className="rounded-lg bg-[#faf9f6] px-4 py-2.5">
+                              <MathText text={ex} />
+                            </div>
+                          ))}
+                        </div>
+                      )}
                     </div>
-                  )}
-                </div>
+                  );
+                })()}
 
                 {/* Right: Correct Concept (revealed on click / Space) */}
                 <div

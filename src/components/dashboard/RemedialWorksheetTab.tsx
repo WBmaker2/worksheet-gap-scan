@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
   Archive,
   Award,
@@ -8,6 +8,8 @@ import {
   FileText,
   Loader2,
   Printer,
+  RefreshCw,
+  Search,
   UserCheck,
 } from 'lucide-react';
 import type {
@@ -17,20 +19,30 @@ import type {
   RemedialWorksheet,
   VerifiedStatsReport,
 } from '../../types/worksheet';
+import { buildDetectiveWorksheetFromClusters } from '../../services/gemini/detectiveWorksheetService';
+import {
+  regenerateSingleWorksheetQuestion,
+  type QuestionDifficultyShift,
+} from '../../services/gemini/questionRegenService';
 import type { RetestComparisonReport } from '../../services/stats/retestDiffCalculator';
 import {
   buildAllWorksheetsZip,
+  buildDetectiveWorksheetHwpx,
   buildEnrichmentWorksheetHwpx,
   buildStudentWorksheetHwpx,
   buildTeacherReportHwpx,
   triggerBinaryDownload,
 } from '../../services/hwpx/worksheetHwpxBuilder';
 import { MathText } from '../common/MathText';
+import { VisualAidEditor } from '../common/VisualAidEditor';
 import { VisualAidFigure } from '../common/VisualAidFigure';
 
 export const ENRICHMENT_TAB_ID = '__ENRICHMENT__';
+export const DETECTIVE_TAB_ID = '__DETECTIVE__';
 
 interface RemedialWorksheetTabProps {
+  apiKey?: string;
+  isDemoMode?: boolean;
   examConfig: ExamConfig;
   verifiedStats: VerifiedStatsReport;
   remedialPackage: RemedialPackage;
@@ -42,6 +54,8 @@ interface RemedialWorksheetTabProps {
 }
 
 export function RemedialWorksheetTab({
+  apiKey = '',
+  isDemoMode = true,
   examConfig,
   verifiedStats,
   remedialPackage,
@@ -53,22 +67,32 @@ export function RemedialWorksheetTab({
 }: RemedialWorksheetTabProps) {
   const [viewMode, setViewMode] = useState<'student' | 'teacher' | 'edit'>('student');
   const [exportingKey, setExportingKey] = useState<string | null>(null);
+  const [regenLoadingKey, setRegenLoadingKey] = useState<string | null>(null);
 
   const visibleWorksheets = remedialPackage.worksheets.filter((ws) =>
     verifiedStats.clusters.some((c) => c.clusterId === ws.clusterId),
   );
   const enrichment = remedialPackage.enrichmentWorksheet ?? null;
+  const detectiveWorksheet = useMemo(
+    () =>
+      remedialPackage.detectiveWorksheet ??
+      buildDetectiveWorksheetFromClusters(examConfig, verifiedStats),
+    [remedialPackage.detectiveWorksheet, examConfig, verifiedStats],
+  );
   const isEnrichmentSelected = selectedClusterId === ENRICHMENT_TAB_ID && enrichment !== null;
+  const isDetectiveSelected =
+    selectedClusterId === DETECTIVE_TAB_ID && detectiveWorksheet.cases.length > 0;
 
   useEffect(() => {
     if (selectedClusterId === ENRICHMENT_TAB_ID && enrichment) return;
+    if (selectedClusterId === DETECTIVE_TAB_ID && detectiveWorksheet.cases.length > 0) return;
     if (
       visibleWorksheets.length > 0 &&
       !visibleWorksheets.some((w) => w.clusterId === selectedClusterId)
     ) {
       onSelectClusterId(visibleWorksheets[0].clusterId);
     }
-  }, [visibleWorksheets, enrichment, selectedClusterId, onSelectClusterId]);
+  }, [visibleWorksheets, enrichment, detectiveWorksheet.cases.length, selectedClusterId, onSelectClusterId]);
 
   const activeWorksheet =
     visibleWorksheets.find((w) => w.clusterId === selectedClusterId) ??
@@ -77,10 +101,54 @@ export function RemedialWorksheetTab({
     verifiedStats.clusters.find((c) => c.clusterId === activeWorksheet?.clusterId) ??
     verifiedStats.clusters[0];
 
+  const handleRegenerateScaffoldingQuestion = async (
+    qIdx: number,
+    difficulty: QuestionDifficultyShift,
+  ) => {
+    if (!activeWorksheet || !activeCluster) return;
+    const targetQ = activeWorksheet.scaffoldingQuestions[qIdx];
+    if (!targetQ) return;
+    const key = `${activeWorksheet.clusterId}-${qIdx}-${difficulty}`;
+    setRegenLoadingKey(key);
+    try {
+      const next = await regenerateSingleWorksheetQuestion({
+        apiKey,
+        isDemoMode,
+        examConfig,
+        cluster: activeCluster,
+        currentQuestion: targetQ,
+        difficulty,
+      });
+      const nextScaffolding = activeWorksheet.scaffoldingQuestions.map((item, i) =>
+        i === qIdx ? { ...item, prompt: next.prompt, hint: next.hint } : item,
+      );
+      const nextAnswers = [...activeWorksheet.teacherGuide.answers];
+      const nextExplanations = [...activeWorksheet.teacherGuide.explanations];
+      nextAnswers[qIdx] = next.answer;
+      nextExplanations[qIdx] = next.explanation;
+      onUpdateWorksheet({
+        ...activeWorksheet,
+        scaffoldingQuestions: nextScaffolding,
+        teacherGuide: {
+          answers: nextAnswers,
+          explanations: nextExplanations,
+        },
+      });
+    } finally {
+      setRegenLoadingKey(null);
+    }
+  };
+
   const handleDownloadCurrentHwpx = async () => {
     setExportingKey('student');
     try {
-      if (isEnrichmentSelected && enrichment) {
+      if (isDetectiveSelected) {
+        const { bytes, filename } = await buildDetectiveWorksheetHwpx(
+          examConfig,
+          detectiveWorksheet,
+        );
+        triggerBinaryDownload(bytes, filename, 'application/hwp+zip');
+      } else if (isEnrichmentSelected && enrichment) {
         const { bytes, filename } = await buildEnrichmentWorksheetHwpx(
           examConfig,
           enrichment,
@@ -129,7 +197,7 @@ export function RemedialWorksheetTab({
     }
   };
 
-  if (!isEnrichmentSelected && (!activeWorksheet || !activeCluster)) {
+  if (!isEnrichmentSelected && !isDetectiveSelected && (!activeWorksheet || !activeCluster)) {
     return (
       <div className="rounded-2xl border border-dashed border-[#c8c3b6] bg-white px-6 py-12 text-center text-sm text-[#6c7682]">
         생성된 보충학습지가 없습니다.
@@ -149,7 +217,10 @@ export function RemedialWorksheetTab({
           >
             {visibleWorksheets.map((ws) => {
               const cluster = verifiedStats.clusters.find((c) => c.clusterId === ws.clusterId);
-              const selected = !isEnrichmentSelected && ws.clusterId === activeWorksheet?.clusterId;
+              const selected =
+                !isEnrichmentSelected &&
+                !isDetectiveSelected &&
+                ws.clusterId === activeWorksheet?.clusterId;
               return (
                 <button
                   key={ws.clusterId}
@@ -185,6 +256,24 @@ export function RemedialWorksheetTab({
               >
                 <Award className="h-3.5 w-3.5" aria-hidden="true" />
                 <span>심화 도전 (정답 {verifiedStats.correctStudentIds.length}명)</span>
+              </button>
+            )}
+
+            {detectiveWorksheet.cases.length > 0 && (
+              <button
+                type="button"
+                role="tab"
+                data-testid="detective-worksheet-tab"
+                aria-selected={isDetectiveSelected}
+                onClick={() => onSelectClusterId(DETECTIVE_TAB_ID)}
+                className={`inline-flex items-center gap-1.5 rounded-lg px-3.5 py-2 text-xs font-bold transition-colors ${
+                  isDetectiveSelected
+                    ? 'bg-[#fef3c7] text-[#92400e]'
+                    : 'text-[#b45309] hover:bg-[#fffbeb]'
+                }`}
+              >
+                <Search className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>오개념 탐정 모둠 활동지</span>
               </button>
             )}
           </div>
@@ -233,9 +322,11 @@ export function RemedialWorksheetTab({
           <div className="text-xs text-[#6c7682]">
             배부 대상:{' '}
             <span className="font-mono font-semibold text-[#1c242b]">
-              {isEnrichmentSelected
-                ? verifiedStats.correctStudentIds.join(', ') || '정답 학생 없음'
-                : activeCluster?.studentIds.join(', ') || '미배정'}
+              {isDetectiveSelected
+                ? '학급 전체 짝·모둠 활동용 (실제 학생 정보 완전 비노출)'
+                : isEnrichmentSelected
+                  ? verifiedStats.correctStudentIds.join(', ') || '정답 학생 없음'
+                  : activeCluster?.studentIds.join(', ') || '미배정'}
             </span>
           </div>
 
@@ -252,7 +343,13 @@ export function RemedialWorksheetTab({
               ) : (
                 <Download className="h-3.5 w-3.5" aria-hidden="true" />
               )}
-              <span>{isEnrichmentSelected ? '심화·도전 .hwpx' : '학생용 .hwpx'}</span>
+              <span>
+                {isDetectiveSelected
+                  ? '오개념 탐정 .hwpx'
+                  : isEnrichmentSelected
+                    ? '심화·도전 .hwpx'
+                    : '학생용 .hwpx'}
+              </span>
             </button>
 
             <button
@@ -297,8 +394,60 @@ export function RemedialWorksheetTab({
         </div>
       </div>
 
-      {/* ENRICHMENT WORKSHEET FLOW */}
-      {isEnrichmentSelected && enrichment ? (
+      {/* DETECTIVE / ENRICHMENT / REMEDIAL WORKSHEET FLOW */}
+      {isDetectiveSelected ? (
+        <article
+          data-testid="detective-worksheet-sheet"
+          className="print-worksheet-sheet mx-auto max-w-[210mm] rounded-2xl border border-[#fde68a] bg-white p-8 shadow-sm sm:p-10"
+        >
+          <div className="rounded-xl border border-[#f59e0b]/40 bg-[#fffbeb] px-5 py-4 text-center">
+            <h2 className="text-xl font-extrabold tracking-tight text-[#92400e]">
+              {detectiveWorksheet.worksheetTitle}
+            </h2>
+            <p className="mt-1 text-xs font-medium text-[#78350f]">
+              {detectiveWorksheet.subtitle}
+            </p>
+          </div>
+
+          <div className="mt-6 space-y-5">
+            {detectiveWorksheet.cases.map((c) => (
+              <section
+                key={c.caseNumber}
+                className="print-avoid-break rounded-xl border border-[#dfdcd3] bg-[#faf9f6] p-4"
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <h3 className="text-sm font-extrabold text-[#1c242b]">
+                    🔍 사건 #{c.caseNumber} — {c.characterName}의 풀이에서 틀린 곳을 찾아라!
+                  </h3>
+                  <span className="rounded-full bg-[#fef3c7] px-2.5 py-0.5 text-[11px] font-bold text-[#92400e]">
+                    {c.clusterTitle}
+                  </span>
+                </div>
+                <div className="mt-2.5 rounded-lg border border-[#fecdd3] bg-[#fff1f2]/60 p-3 text-sm text-[#1c242b]">
+                  <span className="font-bold text-[#be123c]">{c.characterName}의 풀이: </span>
+                  <MathText text={c.fictionalWrongWork} />
+                </div>
+                <p className="mt-2 text-xs font-semibold text-[#334155]">{c.missionPrompt}</p>
+                <p className="mt-1 text-xs text-[#6c7682]">{c.clueHint}</p>
+                {viewMode === 'student' ? (
+                  <div className="mt-3 grid gap-2 sm:grid-cols-2">
+                    <div className="min-h-[72px] rounded-lg border border-[#cbd5e1] bg-white p-2.5 text-[11px] text-[#94a3b8]">
+                      우리 모둠이 찾은 틀린 이유:
+                    </div>
+                    <div className="min-h-[72px] rounded-lg border border-[#cbd5e1] bg-white p-2.5 text-[11px] text-[#94a3b8]">
+                      바르게 고친 풀이:
+                    </div>
+                  </div>
+                ) : (
+                  <div className="mt-3 rounded-lg border border-[#a7f3d0] bg-[#ecfdf5] p-3 text-xs text-[#065f46]">
+                    <strong>교사용 수사 정답:</strong> <MathText text={c.correctExplanation} />
+                  </div>
+                )}
+              </section>
+            ))}
+          </div>
+        </article>
+      ) : isEnrichmentSelected && enrichment ? (
         viewMode === 'edit' ? (
           <section className="no-print space-y-4 rounded-2xl border border-[#dfdcd3] bg-white p-6">
             <div>
@@ -567,15 +716,57 @@ export function RemedialWorksheetTab({
             </div>
           </div>
 
+          <VisualAidEditor
+            spec={activeWorksheet.visualAid}
+            onChange={(nextVisual) =>
+              onUpdateWorksheet({
+                ...activeWorksheet,
+                visualAid: nextVisual,
+              })
+            }
+          />
+
           <div className="space-y-3">
-            <h3 className="text-xs font-bold text-[#0f5c5c]">단계별 비계 문항 편집</h3>
+            <h3 className="text-xs font-bold text-[#0f5c5c]">단계별 비계 문항 편집 & 난이도 재생성</h3>
             {activeWorksheet.scaffoldingQuestions.map((q, idx) => (
               <div key={q.number} className="space-y-2 rounded-xl border border-[#dfdcd3] bg-[#f7f6f2] p-3.5">
-                <label className="block text-[11px] font-bold text-[#4a5562]">
-                  단계 {q.number} 문항
-                </label>
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <label className="block text-[11px] font-bold text-[#4a5562]">
+                    단계 {q.number} 문항
+                  </label>
+                  <div className="flex flex-wrap items-center gap-1">
+                    {(
+                      [
+                        ['easier', '쉽게 재생성'],
+                        ['similar', '쌍둥이 변형'],
+                        ['harder', '심화 변형'],
+                      ] as const
+                    ).map(([diff, label]) => {
+                      const key = `${activeWorksheet.clusterId}-${idx}-${diff}`;
+                      const isLoading = regenLoadingKey === key;
+                      return (
+                        <button
+                          key={diff}
+                          type="button"
+                          data-testid={`regen-q-${idx}-${diff}`}
+                          disabled={regenLoadingKey !== null}
+                          onClick={() => void handleRegenerateScaffoldingQuestion(idx, diff)}
+                          className="inline-flex items-center gap-1 rounded-md border border-[#0f5c5c]/30 bg-white px-2 py-0.5 text-[11px] font-semibold text-[#0f5c5c] hover:bg-[#e6f2f1] disabled:opacity-50"
+                        >
+                          {isLoading ? (
+                            <Loader2 className="h-3 w-3 animate-spin" />
+                          ) : (
+                            <RefreshCw className="h-3 w-3" />
+                          )}
+                          <span>{label}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
                 <textarea
                   rows={2}
+                  data-testid={`edit-scaffolding-prompt-${idx}`}
                   value={q.prompt}
                   onChange={(e) => {
                     const next = activeWorksheet.scaffoldingQuestions.map((item, i) =>

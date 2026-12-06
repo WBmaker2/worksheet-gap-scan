@@ -194,6 +194,158 @@ export function applyOpaqueBlackMasksToBuffer(
 }
 
 /**
+ * Removes uneven smartphone/overhead lighting shadows using block-level local
+ * white-point estimation so paper background flattens to clean white while dark
+ * pencil/pen strokes stay crisp and legible.
+ */
+export function applyDocumentShadowRemovalToBuffer(
+  rgba: Uint8ClampedArray,
+  width: number,
+  height: number,
+  blockSize = 32,
+): void {
+  if (width <= 0 || height <= 0) return;
+  const cols = Math.max(1, Math.ceil(width / blockSize));
+  const rows = Math.max(1, Math.ceil(height / blockSize));
+  const blockBg = new Float32Array(cols * rows);
+
+  // Estimate bright paper background per tile (90th percentile approx via top-avg)
+  for (let br = 0; br < rows; br++) {
+    const y0 = br * blockSize;
+    const y1 = Math.min(height, y0 + blockSize);
+    for (let bc = 0; bc < cols; bc++) {
+      const x0 = bc * blockSize;
+      const x1 = Math.min(width, x0 + blockSize);
+      let maxLuma = 0;
+      let sumHigh = 0;
+      let countHigh = 0;
+      for (let y = y0; y < y1; y += 2) {
+        for (let x = x0; x < x1; x += 2) {
+          const idx = (y * width + x) * 4;
+          const luma = 0.299 * rgba[idx] + 0.587 * rgba[idx + 1] + 0.114 * rgba[idx + 2];
+          if (luma > maxLuma) maxLuma = luma;
+        }
+      }
+      const threshold = maxLuma * 0.85;
+      for (let y = y0; y < y1; y += 2) {
+        for (let x = x0; x < x1; x += 2) {
+          const idx = (y * width + x) * 4;
+          const luma = 0.299 * rgba[idx] + 0.587 * rgba[idx + 1] + 0.114 * rgba[idx + 2];
+          if (luma >= threshold) {
+            sumHigh += luma;
+            countHigh++;
+          }
+        }
+      }
+      blockBg[br * cols + bc] = Math.max(90, countHigh > 0 ? sumHigh / countHigh : 220);
+    }
+  }
+
+  for (let y = 0; y < height; y++) {
+    const br = Math.min(rows - 1, Math.floor(y / blockSize));
+    for (let x = 0; x < width; x++) {
+      const bc = Math.min(cols - 1, Math.floor(x / blockSize));
+      const bg = blockBg[br * cols + bc];
+      const scale = 250 / bg;
+      const idx = (y * width + x) * 4;
+      for (let c = 0; c < 3; c++) {
+        const v = rgba[idx + c] * scale;
+        // Gently push near-white paper to pure white while preserving strokes
+        rgba[idx + c] = v >= 232 ? 255 : Math.max(0, Math.min(255, Math.round(v)));
+      }
+    }
+  }
+}
+
+/**
+ * Nudges mask rectangles by normalized delta (dx, dy) while staying inside [0, 1].
+ */
+export function nudgeMaskRects(
+  rects: LabeledMaskRect[],
+  dx: number,
+  dy: number,
+): LabeledMaskRect[] {
+  return rects.map((r) => {
+    const nx = Math.min(Math.max(0, 1 - r.nw), Math.max(0, r.nx + dx));
+    const ny = Math.min(Math.max(0, 1 - r.nh), Math.max(0, r.ny + dy));
+    return { ...r, nx, ny };
+  });
+}
+
+/**
+ * Pairs sequential single-page sheets (2k, 2k+1) into double-sided student items (2 pages = 1 student).
+ */
+export function pairSheetsAsDoubleSided(items: MaskedImageItem[]): MaskedImageItem[] {
+  if (items.length < 2) return items;
+  // Already paired? Return as-is
+  if (items.some((item) => item.backPage)) return items;
+
+  const paired: MaskedImageItem[] = [];
+  for (let i = 0; i < items.length; i += 2) {
+    const front = items[i];
+    const back = items[i + 1];
+    const studentNum = paired.length + 1;
+    const anonId = `학생 ${String(studentNum).padStart(2, '0')}`;
+    paired.push({
+      ...front,
+      anonId,
+      orderIndex: paired.length,
+      backPage: back
+        ? {
+            sourceDataUrl: back.sourceDataUrl,
+            width: back.width,
+            height: back.height,
+            customMaskRects: back.customMaskRects,
+            rotationDeg: back.rotationDeg,
+            maskedDataUrl: back.maskedDataUrl,
+            maskedBase64Jpeg: back.maskedBase64Jpeg,
+            maskedWidth: back.maskedWidth,
+            maskedHeight: back.maskedHeight,
+            maskedByteSize: back.maskedByteSize,
+          }
+        : null,
+    });
+  }
+  return paired;
+}
+
+/**
+ * Splits double-sided student items back into sequential single-page items.
+ */
+export function unpairDoubleSidedSheets(items: MaskedImageItem[]): MaskedImageItem[] {
+  const flat: MaskedImageItem[] = [];
+  for (const item of items) {
+    const frontIdx = flat.length;
+    flat.push({
+      ...item,
+      anonId: `학생 ${String(frontIdx + 1).padStart(2, '0')}`,
+      orderIndex: frontIdx,
+      backPage: null,
+    });
+    if (item.backPage) {
+      const backIdx = flat.length;
+      flat.push({
+        anonId: `학생 ${String(backIdx + 1).padStart(2, '0')}`,
+        orderIndex: backIdx,
+        sourceDataUrl: item.backPage.sourceDataUrl,
+        width: item.backPage.width,
+        height: item.backPage.height,
+        customMaskRects: item.backPage.customMaskRects,
+        rotationDeg: item.backPage.rotationDeg,
+        shadowRemoval: item.shadowRemoval,
+        maskedDataUrl: item.backPage.maskedDataUrl,
+        maskedBase64Jpeg: item.backPage.maskedBase64Jpeg,
+        maskedWidth: item.backPage.maskedWidth,
+        maskedHeight: item.backPage.maskedHeight,
+        maskedByteSize: item.backPage.maskedByteSize,
+        backPage: null,
+      });
+    }
+  }
+  return flat;
+}
+
+/**
  * Enhances faint pencil strokes by increasing contrast & gentle gamma tightening.
  */
 export function applyPencilContrastToBuffer(
@@ -349,6 +501,7 @@ export interface ProcessMaskedSheetOptions {
   maskRects: MaskRect[];
   rotationDeg: 0 | 90 | 180 | 270;
   contrastBoost: number;
+  shadowRemoval?: boolean;
   maxLongEdge?: number;
   jpegQuality?: number;
 }
@@ -373,6 +526,7 @@ export async function processMaskedSheet(
     maskRects,
     rotationDeg,
     contrastBoost,
+    shadowRemoval = false,
     maxLongEdge = MAX_LONG_EDGE_PX,
     jpegQuality = DEFAULT_JPEG_QUALITY,
   } = options;
@@ -402,9 +556,14 @@ export async function processMaskedSheet(
   ctx.drawImage(img, -drawW / 2, -drawH / 2, drawW, drawH);
   ctx.restore();
 
-  if (contrastBoost > 0) {
+  if (shadowRemoval || contrastBoost > 0) {
     const imgData = ctx.getImageData(0, 0, width, height);
-    applyPencilContrastToBuffer(imgData.data, contrastBoost);
+    if (shadowRemoval) {
+      applyDocumentShadowRemovalToBuffer(imgData.data, width, height);
+    }
+    if (contrastBoost > 0) {
+      applyPencilContrastToBuffer(imgData.data, contrastBoost);
+    }
     ctx.putImageData(imgData, 0, 0);
   }
 
@@ -434,6 +593,7 @@ export async function reprocessAllSheets(
   items: MaskedImageItem[],
   globalMaskRects: LabeledMaskRect[],
   contrastBoost: number,
+  shadowRemoval = false,
 ): Promise<MaskedImageItem[]> {
   const updated: MaskedImageItem[] = [];
   for (const item of items) {
@@ -443,10 +603,28 @@ export async function reprocessAllSheets(
       maskRects: effectiveMasks,
       rotationDeg: item.rotationDeg,
       contrastBoost,
+      shadowRemoval,
     });
+    let nextBackPage = item.backPage ?? null;
+    if (nextBackPage) {
+      const backMasks = nextBackPage.customMaskRects ?? globalMaskRects;
+      const backProcessed = await processMaskedSheet({
+        sourceDataUrl: nextBackPage.sourceDataUrl,
+        maskRects: backMasks,
+        rotationDeg: nextBackPage.rotationDeg,
+        contrastBoost,
+        shadowRemoval,
+      });
+      nextBackPage = {
+        ...nextBackPage,
+        ...backProcessed,
+      };
+    }
     updated.push({
       ...item,
+      shadowRemoval,
       ...processed,
+      backPage: nextBackPage,
     });
   }
   return updated;

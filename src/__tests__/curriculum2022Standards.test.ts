@@ -1,8 +1,14 @@
 import { describe, expect, it } from 'vitest';
 import {
+  CURRICULUM_2022_GRADE_BANDS,
   CURRICULUM_2022_STANDARDS,
+  CURRICULUM_2022_SUBJECT_GROUPS,
   searchCurriculum2022Standards,
 } from '../data/curriculum2022Standards';
+import {
+  buildStandardsCsvTemplate,
+  parseImportedStandardsText,
+} from '../data/standards/customStandardsImporter';
 import {
   buildSamplePackRetest,
   buildSamplePackStage2And3,
@@ -12,22 +18,52 @@ import {
 } from '../services/demo/subjectSamplePacks';
 import { renderVisualAidToSvg } from '../services/visual/visualAidRenderer';
 
-describe('curriculum2022Standards & 4-subject sample packs', () => {
-  it('filters 2022 curriculum standards by code, keyword, subject, and school level', () => {
-    expect(CURRICULUM_2022_STANDARDS.length).toBeGreaterThanOrEqual(20);
+describe('curriculum2022Standards (v4 expanded) & 4-subject sample packs', () => {
+  it('covers all 6 grade bands and 11 subject groups with unique codes and rich hierarchical search', () => {
+    expect(CURRICULUM_2022_STANDARDS.length).toBeGreaterThanOrEqual(160);
+
+    // Every code must be unique
+    const codes = CURRICULUM_2022_STANDARDS.map((s) => s.code);
+    expect(new Set(codes).size).toBe(codes.length);
+
+    // Every grade band and subject group must have >= 1 entry
+    for (const band of CURRICULUM_2022_GRADE_BANDS) {
+      expect(
+        CURRICULUM_2022_STANDARDS.some((s) => s.gradeBand === band),
+        `Missing gradeBand: ${band}`,
+      ).toBe(true);
+    }
+    for (const subj of CURRICULUM_2022_SUBJECT_GROUPS) {
+      expect(
+        CURRICULUM_2022_STANDARDS.some((s) => s.subject === subj),
+        `Missing subjectGroup: ${subj}`,
+      ).toBe(true);
+    }
 
     const byCode = searchCurriculum2022Standards({ query: '9과04-02' });
     expect(byCode).toHaveLength(1);
     expect(byCode[0].subject).toBe('과학');
 
-    const bySubjectAndLevel = searchCurriculum2022Standards({
-      subject: '국어',
-      schoolLevel: '중등',
+    const byElectiveCourse = searchCurriculum2022Standards({
+      schoolLevel: '고등',
+      gradeBand: '고2~3(선택)',
+      courseName: '물리학',
     });
-    expect(bySubjectAndLevel.length).toBeGreaterThanOrEqual(2);
-    expect(bySubjectAndLevel.every((s) => s.subject === '국어' && s.schoolLevel === '중등')).toBe(
-      true,
-    );
+    expect(byElectiveCourse.length).toBeGreaterThanOrEqual(2);
+    expect(byElectiveCourse.every((s) => s.courseName === '물리학')).toBe(true);
+
+    // CSV & JSON custom standards import round-trip
+    const csvTemplate = buildStandardsCsvTemplate();
+    const importedFromCsv = parseImportedStandardsText(csvTemplate);
+    expect(importedFromCsv.length).toBe(2);
+    expect(importedFromCsv[0].code).toBe('[12한문02-01]');
+    expect(importedFromCsv[0].isCustom).toBe(true);
+
+    const mergedResults = searchCurriculum2022Standards({
+      query: '12한문02-01',
+      customStandards: importedFromCsv,
+    });
+    expect(mergedResults).toHaveLength(1);
   });
 
   it('validates all 4 subject sample packs (math, science, korean, social) end-to-end including SVG visual aids and retest', () => {

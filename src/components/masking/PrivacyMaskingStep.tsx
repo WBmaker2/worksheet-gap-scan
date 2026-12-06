@@ -5,7 +5,11 @@ import {
   type PointerEvent as ReactPointerEvent,
 } from 'react';
 import {
+  ArrowDown,
   ArrowLeft,
+  ArrowRight,
+  ArrowUp,
+  BookOpen,
   CheckCircle2,
   Contrast,
   Layers,
@@ -14,6 +18,7 @@ import {
   ShieldAlert,
   ShieldCheck,
   SlidersHorizontal,
+  Sparkles,
   X,
   Zap,
 } from 'lucide-react';
@@ -27,19 +32,24 @@ import {
   clampNormalizedRect,
   createMaskId,
   MULTI_MASK_PRESETS,
+  nudgeMaskRects,
+  pairSheetsAsDoubleSided,
   processMaskedSheet,
   reprocessAllSheets,
+  unpairDoubleSidedSheets,
 } from '../../services/image/imagePrivacyProcessor';
 
 interface PrivacyMaskingStepProps {
   images: MaskedImageItem[];
   globalMaskRects: LabeledMaskRect[];
   contrastBoost: number;
+  shadowRemoval?: boolean;
   privacyConfirmed: boolean;
   hasApiKey: boolean;
   isDemoMode: boolean;
   onUpdateGlobalMasks: (rects: LabeledMaskRect[]) => void;
   onUpdateContrastBoost: (boost: number) => void;
+  onUpdateShadowRemoval?: (enabled: boolean) => void;
   onUpdateImages: (next: MaskedImageItem[]) => void;
   onTogglePrivacyConfirmed: (confirmed: boolean) => void;
   onBackStep: () => void;
@@ -51,11 +61,13 @@ export function PrivacyMaskingStep({
   images,
   globalMaskRects,
   contrastBoost,
+  shadowRemoval = false,
   privacyConfirmed,
   hasApiKey,
   isDemoMode,
   onUpdateGlobalMasks,
   onUpdateContrastBoost,
+  onUpdateShadowRemoval,
   onUpdateImages,
   onTogglePrivacyConfirmed,
   onBackStep,
@@ -63,12 +75,15 @@ export function PrivacyMaskingStep({
   onOpenApiKeyModal,
 }: PrivacyMaskingStepProps) {
   const [selectedAnonId, setSelectedAnonId] = useState<string>(images[0]?.anonId ?? '');
+  const [previewSide, setPreviewSide] = useState<'front' | 'back'>('front');
   const [editScope, setEditScope] = useState<'global' | 'single'>('global');
   const [dragMode, setDragMode] = useState<'add' | 'replace'>('add');
   const [processing, setProcessing] = useState(false);
   const [dragStart, setDragStart] = useState<{ x: number; y: number } | null>(null);
   const [draftRect, setDraftRect] = useState<MaskRect | null>(null);
   const stageRef = useRef<HTMLDivElement | null>(null);
+
+  const isDoubleSided = images.some((img) => Boolean(img.backPage));
 
   useEffect(() => {
     if (!images.some((img) => img.anonId === selectedAnonId) && images[0]) {
@@ -77,8 +92,16 @@ export function PrivacyMaskingStep({
   }, [images, selectedAnonId]);
 
   const selectedSheet = images.find((img) => img.anonId === selectedAnonId) ?? images[0];
-  const activeRects: LabeledMaskRect[] =
-    selectedSheet?.customMaskRects ?? globalMaskRects;
+  useEffect(() => {
+    if (!selectedSheet?.backPage && previewSide === 'back') {
+      setPreviewSide('front');
+    }
+  }, [selectedSheet, previewSide]);
+
+  const showingBack = previewSide === 'back' && Boolean(selectedSheet?.backPage);
+  const activeRects: LabeledMaskRect[] = showingBack
+    ? selectedSheet?.backPage?.customMaskRects ?? globalMaskRects
+    : selectedSheet?.customMaskRects ?? globalMaskRects;
 
   const commitMasks = async (nextRects: LabeledMaskRect[], scope: 'global' | 'single') => {
     const sanitized = nextRects
@@ -93,22 +116,45 @@ export function PrivacyMaskingStep({
     try {
       if (scope === 'global') {
         onUpdateGlobalMasks(sanitized);
-        const updated = await reprocessAllSheets(images, sanitized, contrastBoost);
+        const updated = await reprocessAllSheets(
+          images,
+          sanitized,
+          contrastBoost,
+          shadowRemoval,
+        );
         onUpdateImages(updated);
       } else if (selectedSheet) {
-        const processed = await processMaskedSheet({
-          sourceDataUrl: selectedSheet.sourceDataUrl,
-          maskRects: sanitized,
-          rotationDeg: selectedSheet.rotationDeg,
-          contrastBoost,
-        });
-        onUpdateImages(
-          images.map((item) =>
-            item.anonId === selectedSheet.anonId
-              ? { ...item, customMaskRects: sanitized, ...processed }
-              : item,
-          ),
-        );
+        if (showingBack && selectedSheet.backPage) {
+          const processed = await processMaskedSheet({
+            sourceDataUrl: selectedSheet.backPage.sourceDataUrl,
+            maskRects: sanitized,
+            rotationDeg: selectedSheet.backPage.rotationDeg,
+            contrastBoost,
+            shadowRemoval,
+          });
+          onUpdateImages(
+            images.map((item) =>
+              item.anonId === selectedSheet.anonId && item.backPage
+                ? { ...item, backPage: { ...item.backPage, customMaskRects: sanitized, ...processed } }
+                : item,
+            ),
+          );
+        } else {
+          const processed = await processMaskedSheet({
+            sourceDataUrl: selectedSheet.sourceDataUrl,
+            maskRects: sanitized,
+            rotationDeg: selectedSheet.rotationDeg,
+            contrastBoost,
+            shadowRemoval,
+          });
+          onUpdateImages(
+            images.map((item) =>
+              item.anonId === selectedSheet.anonId
+                ? { ...item, customMaskRects: sanitized, ...processed }
+                : item,
+            ),
+          );
+        }
       }
       onTogglePrivacyConfirmed(false);
     } finally {
@@ -157,34 +203,119 @@ export function PrivacyMaskingStep({
 
   const handleRotateSelected = async () => {
     if (!selectedSheet) return;
-    const nextRot = ((selectedSheet.rotationDeg + 90) % 360) as 0 | 90 | 180 | 270;
     setProcessing(true);
     try {
-      const effectiveMasks = selectedSheet.customMaskRects ?? globalMaskRects;
-      const processed = await processMaskedSheet({
-        sourceDataUrl: selectedSheet.sourceDataUrl,
-        maskRects: effectiveMasks,
-        rotationDeg: nextRot,
-        contrastBoost,
-      });
-      onUpdateImages(
-        images.map((item) =>
-          item.anonId === selectedSheet.anonId
-            ? { ...item, rotationDeg: nextRot, ...processed }
-            : item,
-        ),
-      );
+      if (showingBack && selectedSheet.backPage) {
+        const nextRot = ((selectedSheet.backPage.rotationDeg + 90) % 360) as 0 | 90 | 180 | 270;
+        const effectiveMasks = selectedSheet.backPage.customMaskRects ?? globalMaskRects;
+        const processed = await processMaskedSheet({
+          sourceDataUrl: selectedSheet.backPage.sourceDataUrl,
+          maskRects: effectiveMasks,
+          rotationDeg: nextRot,
+          contrastBoost,
+          shadowRemoval,
+        });
+        onUpdateImages(
+          images.map((item) =>
+            item.anonId === selectedSheet.anonId && item.backPage
+              ? { ...item, backPage: { ...item.backPage, rotationDeg: nextRot, ...processed } }
+              : item,
+          ),
+        );
+      } else {
+        const nextRot = ((selectedSheet.rotationDeg + 90) % 360) as 0 | 90 | 180 | 270;
+        const effectiveMasks = selectedSheet.customMaskRects ?? globalMaskRects;
+        const processed = await processMaskedSheet({
+          sourceDataUrl: selectedSheet.sourceDataUrl,
+          maskRects: effectiveMasks,
+          rotationDeg: nextRot,
+          contrastBoost,
+          shadowRemoval,
+        });
+        onUpdateImages(
+          images.map((item) =>
+            item.anonId === selectedSheet.anonId
+              ? { ...item, rotationDeg: nextRot, ...processed }
+              : item,
+          ),
+        );
+      }
       onTogglePrivacyConfirmed(false);
     } finally {
       setProcessing(false);
     }
   };
 
+  const handleRotateAll = async () => {
+    if (images.length === 0) return;
+    setProcessing(true);
+    try {
+      const rotated = images.map((item) => ({
+        ...item,
+        rotationDeg: ((item.rotationDeg + 90) % 360) as 0 | 90 | 180 | 270,
+        backPage: item.backPage
+          ? {
+              ...item.backPage,
+              rotationDeg: ((item.backPage.rotationDeg + 90) % 360) as 0 | 90 | 180 | 270,
+            }
+          : null,
+      }));
+      const updated = await reprocessAllSheets(
+        rotated,
+        globalMaskRects,
+        contrastBoost,
+        shadowRemoval,
+      );
+      onUpdateImages(updated);
+      onTogglePrivacyConfirmed(false);
+    } finally {
+      setProcessing(false);
+    }
+  };
+
+  const handleToggleShadowRemoval = async () => {
+    const nextEnabled = !shadowRemoval;
+    onUpdateShadowRemoval?.(nextEnabled);
+    setProcessing(true);
+    try {
+      const updated = await reprocessAllSheets(
+        images,
+        globalMaskRects,
+        contrastBoost,
+        nextEnabled,
+      );
+      onUpdateImages(updated);
+    } finally {
+      setProcessing(false);
+    }
+  };
+
+  const handleToggleDoubleSided = () => {
+    const next = isDoubleSided
+      ? unpairDoubleSidedSheets(images)
+      : pairSheetsAsDoubleSided(images);
+    onUpdateImages(next);
+    setPreviewSide('front');
+    if (next[0]) setSelectedAnonId(next[0].anonId);
+    onTogglePrivacyConfirmed(false);
+  };
+
+  const handleNudgeMasks = async (dx: number, dy: number) => {
+    if (activeRects.length === 0) return;
+    const nudged = nudgeMaskRects(activeRects, dx, dy);
+    await commitMasks(nudged, editScope);
+  };
+
   const handleContrastCommit = async (nextBoost: number) => {
     onUpdateContrastBoost(nextBoost);
     setProcessing(true);
     try {
-      const updated = await reprocessAllSheets(images, globalMaskRects, nextBoost);
+      const updated = await reprocessAllSheets(
+        images,
+        globalMaskRects,
+        nextBoost,
+        shadowRemoval,
+      );
       onUpdateImages(updated);
     } finally {
       setProcessing(false);
@@ -338,10 +469,66 @@ export function PrivacyMaskingStep({
                 className="inline-flex items-center gap-1 rounded-lg border border-[#c8c3b6] bg-white px-2.5 py-1.5 text-xs font-semibold text-[#1c242b] hover:bg-[#efede7] disabled:opacity-50"
               >
                 <RotateCw className="h-3.5 w-3.5" aria-hidden="true" />
-                <span>90°</span>
+                <span>이 장 90°</span>
+              </button>
+
+              <button
+                type="button"
+                data-testid="rotate-all-btn"
+                onClick={() => void handleRotateAll()}
+                disabled={processing || images.length === 0}
+                className="inline-flex items-center gap-1 rounded-lg border border-[#c8c3b6] bg-white px-2.5 py-1.5 text-xs font-semibold text-[#1c242b] hover:bg-[#efede7] disabled:opacity-50"
+              >
+                <RotateCw className="h-3.5 w-3.5 text-[#0f5c5c]" aria-hidden="true" />
+                <span>전체 90°</span>
+              </button>
+
+              <button
+                type="button"
+                data-testid="toggle-double-sided-btn"
+                onClick={handleToggleDoubleSided}
+                disabled={processing || (!isDoubleSided && images.length < 2)}
+                className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1.5 text-xs font-semibold transition-colors disabled:opacity-50 ${
+                  isDoubleSided
+                    ? 'border-[#0f5c5c] bg-[#0f5c5c] text-white'
+                    : 'border-[#c8c3b6] bg-white text-[#1c242b] hover:bg-[#efede7]'
+                }`}
+              >
+                <BookOpen className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>{isDoubleSided ? '양면 해제(단면화)' : '양면(2쪽=1명) 묶기'}</span>
               </button>
             </div>
           </div>
+
+          {selectedSheet?.backPage && (
+            <div className="flex items-center justify-between rounded-xl border border-[#99f6e4] bg-[#f0fdfa] px-3.5 py-2 text-xs">
+              <span className="font-semibold text-[#0f5c5c]">
+                양면 페어링 모드: {selectedSheet.anonId} (앞·뒷면 2쪽을 한 학생 답안으로 통합 분석)
+              </span>
+              <div className="flex rounded-lg border border-[#99f6e4] bg-white p-0.5">
+                <button
+                  type="button"
+                  data-testid="preview-side-front"
+                  onClick={() => setPreviewSide('front')}
+                  className={`rounded-md px-2.5 py-0.5 font-bold ${
+                    !showingBack ? 'bg-[#0f5c5c] text-white' : 'text-[#4a5562]'
+                  }`}
+                >
+                  1쪽 (앞면)
+                </button>
+                <button
+                  type="button"
+                  data-testid="preview-side-back"
+                  onClick={() => setPreviewSide('back')}
+                  className={`rounded-md px-2.5 py-0.5 font-bold ${
+                    showingBack ? 'bg-[#0f5c5c] text-white' : 'text-[#4a5562]'
+                  }`}
+                >
+                  2쪽 (뒷면)
+                </button>
+              </div>
+            </div>
+          )}
 
           {/* Preset Buttons */}
           <div className="flex flex-wrap items-center gap-2">
@@ -372,34 +559,78 @@ export function PrivacyMaskingStep({
             )}
           </div>
 
-          {/* Active Multi-Mask Chips */}
-          <div className="flex flex-wrap items-center gap-1.5 rounded-xl border border-[#efede7] bg-[#faf9f6] px-3 py-2 text-xs">
-            <span className="inline-flex items-center gap-1 font-semibold text-[#4a5562]">
-              <Layers className="h-3.5 w-3.5 text-[#0f5c5c]" aria-hidden="true" />
-              적용 중인 가림막 ({activeRects.length}개):
-            </span>
-            {activeRects.length === 0 ? (
-              <span className="text-[#9f1239]">가림막 없음 — 위 프리셋을 누르거나 사진 위를 드래그하세요.</span>
-            ) : (
-              activeRects.map((box, idx) => (
-                <span
-                  key={box.id}
-                  data-testid={`active-mask-chip-${idx}`}
-                  className="inline-flex items-center gap-1.5 rounded-full border border-[#0f5c5c]/30 bg-white px-2.5 py-0.5 text-[11px] font-semibold text-[#1c242b]"
-                >
-                  <span>
-                    {box.label || `가림막 ${idx + 1}`} ({Math.round(box.nw * 100)}×{Math.round(box.nh * 100)}%)
-                  </span>
-                  <button
-                    type="button"
-                    onClick={() => void handleDeleteMaskBox(box.id)}
-                    aria-label={`${box.label || `가림막 ${idx + 1}`} 삭제`}
-                    className="rounded-full p-0.5 text-[#6c7682] hover:bg-[#ffe4e6] hover:text-[#be123c]"
+          {/* Active Multi-Mask Chips + Fine-Tune Nudge Controls */}
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#efede7] bg-[#faf9f6] px-3 py-2 text-xs">
+            <div className="flex flex-wrap items-center gap-1.5">
+              <span className="inline-flex items-center gap-1 font-semibold text-[#4a5562]">
+                <Layers className="h-3.5 w-3.5 text-[#0f5c5c]" aria-hidden="true" />
+                적용 중인 가림막 ({activeRects.length}개):
+              </span>
+              {activeRects.length === 0 ? (
+                <span className="text-[#9f1239]">가림막 없음 — 위 프리셋을 누르거나 사진 위를 드래그하세요.</span>
+              ) : (
+                activeRects.map((box, idx) => (
+                  <span
+                    key={box.id}
+                    data-testid={`active-mask-chip-${idx}`}
+                    className="inline-flex items-center gap-1.5 rounded-full border border-[#0f5c5c]/30 bg-white px-2.5 py-0.5 text-[11px] font-semibold text-[#1c242b]"
                   >
-                    <X className="h-3 w-3" aria-hidden="true" />
-                  </button>
-                </span>
-              ))
+                    <span>
+                      {box.label || `가림막 ${idx + 1}`} ({Math.round(box.nw * 100)}×{Math.round(box.nh * 100)}%)
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => void handleDeleteMaskBox(box.id)}
+                      aria-label={`${box.label || `가림막 ${idx + 1}`} 삭제`}
+                      className="rounded-full p-0.5 text-[#6c7682] hover:bg-[#ffe4e6] hover:text-[#be123c]"
+                    >
+                      <X className="h-3 w-3" aria-hidden="true" />
+                    </button>
+                  </span>
+                ))
+              )}
+            </div>
+
+            {activeRects.length > 0 && (
+              <div className="flex items-center gap-1">
+                <span className="text-[10px] font-semibold text-[#6c7682]">미세 이동:</span>
+                <button
+                  type="button"
+                  aria-label="가림막 왼쪽 이동"
+                  disabled={processing}
+                  onClick={() => void handleNudgeMasks(-0.02, 0)}
+                  className="rounded border border-[#c8c3b6] bg-white p-1 text-[#4a5562] hover:bg-[#efede7]"
+                >
+                  <ArrowLeft className="h-3 w-3" />
+                </button>
+                <button
+                  type="button"
+                  aria-label="가림막 위쪽 이동"
+                  disabled={processing}
+                  onClick={() => void handleNudgeMasks(0, -0.02)}
+                  className="rounded border border-[#c8c3b6] bg-white p-1 text-[#4a5562] hover:bg-[#efede7]"
+                >
+                  <ArrowUp className="h-3 w-3" />
+                </button>
+                <button
+                  type="button"
+                  aria-label="가림막 아래쪽 이동"
+                  disabled={processing}
+                  onClick={() => void handleNudgeMasks(0, 0.02)}
+                  className="rounded border border-[#c8c3b6] bg-white p-1 text-[#4a5562] hover:bg-[#efede7]"
+                >
+                  <ArrowDown className="h-3 w-3" />
+                </button>
+                <button
+                  type="button"
+                  aria-label="가림막 오른쪽 이동"
+                  disabled={processing}
+                  onClick={() => void handleNudgeMasks(0.02, 0)}
+                  className="rounded border border-[#c8c3b6] bg-white p-1 text-[#4a5562] hover:bg-[#efede7]"
+                >
+                  <ArrowRight className="h-3 w-3" />
+                </button>
+              </div>
             )}
           </div>
 
@@ -414,8 +645,8 @@ export function PrivacyMaskingStep({
                 className="relative mx-auto w-fit cursor-crosshair select-none touch-none overflow-hidden rounded-lg bg-white"
               >
                 <img
-                  src={selectedSheet.maskedDataUrl}
-                  alt={`${selectedSheet.anonId} 마스킹 미리보기`}
+                  src={showingBack && selectedSheet.backPage ? selectedSheet.backPage.maskedDataUrl : selectedSheet.maskedDataUrl}
+                  alt={`${selectedSheet.anonId} ${showingBack ? '뒷면' : '앞면'} 마스킹 미리보기`}
                   draggable={false}
                   className="block max-h-[430px] max-w-full object-contain"
                 />
@@ -457,7 +688,7 @@ export function PrivacyMaskingStep({
             </div>
           )}
 
-          {/* Pencil Contrast Slider */}
+          {/* Pencil Contrast Slider + Document Shadow Removal */}
           <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#efede7] bg-[#f7f6f2] px-4 py-3">
             <div className="flex items-center gap-2">
               <Contrast className="h-4 w-4 text-[#0f5c5c]" aria-hidden="true" />
@@ -470,20 +701,37 @@ export function PrivacyMaskingStep({
                 </div>
               </div>
             </div>
-            <div className="flex items-center gap-2">
-              <input
-                type="range"
-                min={0}
-                max={45}
-                step={5}
-                value={contrastBoost}
-                aria-label="연필 손글씨 대비 보정 강도"
-                onChange={(e) => void handleContrastCommit(Number(e.target.value))}
-                className="w-36 accent-[#0f5c5c]"
-              />
-              <span className="w-10 text-right font-mono text-xs font-bold text-[#0f5c5c] tabular-nums">
-                +{contrastBoost}%
-              </span>
+            <div className="flex flex-wrap items-center gap-3">
+              <div className="flex items-center gap-2">
+                <input
+                  type="range"
+                  min={0}
+                  max={45}
+                  step={5}
+                  value={contrastBoost}
+                  aria-label="연필 손글씨 대비 보정 강도"
+                  onChange={(e) => void handleContrastCommit(Number(e.target.value))}
+                  className="w-28 accent-[#0f5c5c]"
+                />
+                <span className="w-9 text-right font-mono text-xs font-bold text-[#0f5c5c] tabular-nums">
+                  +{contrastBoost}%
+                </span>
+              </div>
+
+              <button
+                type="button"
+                data-testid="toggle-shadow-removal-btn"
+                disabled={processing}
+                onClick={() => void handleToggleShadowRemoval()}
+                className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-bold transition-colors ${
+                  shadowRemoval
+                    ? 'border-[#0f5c5c] bg-[#0f5c5c] text-white'
+                    : 'border-[#c8c3b6] bg-white text-[#1c242b] hover:bg-[#efede7]'
+                }`}
+              >
+                <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>{shadowRemoval ? '그림자 제거 켜짐' : '문서 그림자 제거'}</span>
+              </button>
             </div>
           </div>
         </section>

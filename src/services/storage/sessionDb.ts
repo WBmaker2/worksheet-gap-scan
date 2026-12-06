@@ -1,16 +1,20 @@
 import { openDB, type DBSchema, type IDBPDatabase } from 'idb';
+import type { Curriculum2022Standard } from '../../types/curriculum';
 import type {
   ExamConfig,
   LabeledMaskRect,
   MaskedImageItem,
   MaskRect,
+  SavedRubricPreset,
   WorksheetSession,
 } from '../../types/worksheet';
 import { MULTI_MASK_PRESETS } from '../image/imagePrivacyProcessor';
 
 const DB_NAME = 'worksheet-gap-scan-db';
-const DB_VERSION = 1;
+const DB_VERSION = 2;
 const SESSIONS_STORE = 'sessions';
+const RUBRIC_LIBRARY_STORE = 'rubricLibrary';
+const CUSTOM_STANDARDS_STORE = 'customStandards';
 const API_KEY_STORAGE_KEY = 'worksheet_gap_scan_gemini_api_key';
 
 interface WorksheetDbSchema extends DBSchema {
@@ -18,6 +22,15 @@ interface WorksheetDbSchema extends DBSchema {
     key: string;
     value: WorksheetSession;
     indexes: { 'by-updatedAt': number };
+  };
+  rubricLibrary: {
+    key: string;
+    value: SavedRubricPreset;
+    indexes: { 'by-updatedAt': number };
+  };
+  customStandards: {
+    key: string;
+    value: Curriculum2022Standard;
   };
 }
 
@@ -30,6 +43,13 @@ function getDb(): Promise<IDBPDatabase<WorksheetDbSchema>> {
         if (!db.objectStoreNames.contains(SESSIONS_STORE)) {
           const store = db.createObjectStore(SESSIONS_STORE, { keyPath: 'id' });
           store.createIndex('by-updatedAt', 'updatedAt');
+        }
+        if (!db.objectStoreNames.contains(RUBRIC_LIBRARY_STORE)) {
+          const rubricStore = db.createObjectStore(RUBRIC_LIBRARY_STORE, { keyPath: 'id' });
+          rubricStore.createIndex('by-updatedAt', 'updatedAt');
+        }
+        if (!db.objectStoreNames.contains(CUSTOM_STANDARDS_STORE)) {
+          db.createObjectStore(CUSTOM_STANDARDS_STORE, { keyPath: 'code' });
         }
       },
     });
@@ -98,6 +118,8 @@ export function normalizeSession(raw: unknown): WorksheetSession {
     return {
       ...(img as unknown as MaskedImageItem),
       customMaskRects,
+      shadowRemoval: Boolean(img.shadowRemoval),
+      backPage: (img.backPage as MaskedImageItem['backPage']) ?? null,
     };
   });
 
@@ -111,6 +133,8 @@ export function normalizeSession(raw: unknown): WorksheetSession {
       typeof s.classLabel === 'string' && s.classLabel.trim()
         ? s.classLabel
         : '1반',
+    shadowRemoval: Boolean(s.shadowRemoval),
+    pageGroupingMode: s.pageGroupingMode === 'double-sided' ? 'double-sided' : 'single',
     examConfig,
     globalMaskRects,
     images,
@@ -186,6 +210,80 @@ export async function deleteSession(id: string): Promise<void> {
   try {
     const db = await getDb();
     await db.delete(SESSIONS_STORE, id);
+  } catch {
+    // Ignore
+  }
+}
+
+export async function listRubricPresets(): Promise<SavedRubricPreset[]> {
+  try {
+    const db = await getDb();
+    const all = await db.getAllFromIndex(RUBRIC_LIBRARY_STORE, 'by-updatedAt');
+    return all.reverse();
+  } catch {
+    return [];
+  }
+}
+
+export async function saveRubricPreset(preset: SavedRubricPreset): Promise<void> {
+  try {
+    const db = await getDb();
+    await db.put(RUBRIC_LIBRARY_STORE, { ...preset, updatedAt: Date.now() });
+  } catch (err) {
+    console.warn('[sessionDb] rubricPreset save skipped:', err);
+  }
+}
+
+export async function deleteRubricPreset(id: string): Promise<void> {
+  try {
+    const db = await getDb();
+    await db.delete(RUBRIC_LIBRARY_STORE, id);
+  } catch {
+    // Ignore
+  }
+}
+
+export async function listCustomStandards(): Promise<Curriculum2022Standard[]> {
+  try {
+    const db = await getDb();
+    const all = await db.getAll(CUSTOM_STANDARDS_STORE);
+    return all.map((item) => ({ ...item, isCustom: true }));
+  } catch {
+    return [];
+  }
+}
+
+export async function saveCustomStandard(standard: Curriculum2022Standard): Promise<void> {
+  try {
+    const db = await getDb();
+    await db.put(CUSTOM_STANDARDS_STORE, { ...standard, isCustom: true });
+  } catch (err) {
+    console.warn('[sessionDb] customStandard save skipped:', err);
+  }
+}
+
+export async function bulkSaveCustomStandards(
+  standards: Curriculum2022Standard[],
+): Promise<number> {
+  try {
+    const db = await getDb();
+    const tx = db.transaction(CUSTOM_STANDARDS_STORE, 'readwrite');
+    let count = 0;
+    for (const std of standards) {
+      await tx.store.put({ ...std, isCustom: true });
+      count++;
+    }
+    await tx.done;
+    return count;
+  } catch {
+    return 0;
+  }
+}
+
+export async function deleteCustomStandard(code: string): Promise<void> {
+  try {
+    const db = await getDb();
+    await db.delete(CUSTOM_STANDARDS_STORE, code);
   } catch {
     // Ignore
   }

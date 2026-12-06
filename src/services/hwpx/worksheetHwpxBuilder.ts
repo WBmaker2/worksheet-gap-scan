@@ -1,6 +1,7 @@
 import JSZip from 'jszip';
 import type { VisualAidSpec } from '../../types/visualAid';
 import type {
+  DetectiveWorksheet,
   EnrichmentWorksheet,
   ExamConfig,
   MisconceptionCluster,
@@ -8,6 +9,8 @@ import type {
   RemedialWorksheet,
   VerifiedStatsReport,
 } from '../../types/worksheet';
+import { buildDetectiveWorksheetFromClusters } from '../gemini/detectiveWorksheetService';
+import type { ClassPortfolioReport } from '../stats/portfolioAggregator';
 import type { RetestComparisonReport } from '../stats/retestDiffCalculator';
 import {
   renderVisualAidToPngBytes,
@@ -21,12 +24,14 @@ import {
   HWPX_MIMETYPE,
 } from './templates/containerXml';
 import { buildContentHpf, type HpfBinaryItem } from './templates/contentHpf';
+import { buildDetectiveWorksheetSectionXml } from './templates/detectiveWorksheetXml';
 import { buildEnrichmentWorksheetSectionXml } from './templates/enrichmentWorksheetXml';
 import {
   buildFeedbackCardsSectionXml,
   type FeedbackCardsHwpxOptions,
 } from './templates/feedbackCardsXml';
 import { buildHeaderXml } from './templates/headerXml';
+import { buildSemesterPortfolioSectionXml } from './templates/portfolioHwpxXml';
 import {
   buildStudentWorksheetSectionXml,
   type EmbeddedPictureSpec,
@@ -219,6 +224,49 @@ export async function buildFeedbackCardsHwpx(
   return { bytes, filename };
 }
 
+export async function buildDetectiveWorksheetHwpx(
+  examConfig: ExamConfig,
+  detective: DetectiveWorksheet,
+): Promise<{ bytes: Uint8Array; filename: string }> {
+  const section0Xml = buildDetectiveWorksheetSectionXml(examConfig, detective);
+  const previewText = [
+    detective.worksheetTitle,
+    ...detective.cases.map(
+      (c) => `사건 #${c.caseNumber} (${c.characterName}): ${c.fictionalWrongWork}`,
+    ),
+  ].join('\n');
+
+  const bytes = await packageHwpxArchive({
+    title: detective.worksheetTitle,
+    section0Xml,
+    previewText,
+  });
+
+  const filename = `오개념탐정_모둠활동지_${sanitizeFilename(examConfig.unitTitle || examConfig.subject || '학급')}.hwpx`;
+  return { bytes, filename };
+}
+
+export async function buildSemesterPortfolioHwpx(
+  report: ClassPortfolioReport,
+): Promise<{ bytes: Uint8Array; filename: string }> {
+  const title = `학기말_성장포트폴리오_${report.classLabel || '학급'}`;
+  const section0Xml = buildSemesterPortfolioSectionXml(report);
+  const previewText = [
+    title,
+    `통합 단원: ${report.unitTitles.join(' → ')}`,
+    `대상 인원: ${report.studentCount}명 · 누적 정답률: ${report.classCumulativeCorrectRate}%`,
+  ].join('\n');
+
+  const bytes = await packageHwpxArchive({
+    title,
+    section0Xml,
+    previewText,
+  });
+
+  const filename = `${sanitizeFilename(title)}.hwpx`;
+  return { bytes, filename };
+}
+
 export async function buildAllWorksheetsZip(
   examConfig: ExamConfig,
   verifiedStats: VerifiedStatsReport,
@@ -264,6 +312,16 @@ export async function buildAllWorksheetsZip(
       { cardsPerPage: 4 },
     );
     bundleZip.file(cards.filename, cards.bytes);
+  }
+
+  if (verifiedStats.clusters.length > 0) {
+    const detective =
+      remedialPackage.detectiveWorksheet ??
+      buildDetectiveWorksheetFromClusters(examConfig, verifiedStats);
+    if (detective.cases.length > 0) {
+      const detFile = await buildDetectiveWorksheetHwpx(examConfig, detective);
+      bundleZip.file(detFile.filename, detFile.bytes);
+    }
   }
 
   const bytes = await bundleZip.generateAsync({

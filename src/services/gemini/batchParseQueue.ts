@@ -39,7 +39,11 @@ export function partitionIntoBatches(
   let currentBytes = 0;
 
   for (const img of images) {
-    const imgBytes = img.maskedByteSize || Math.floor((img.maskedBase64Jpeg.length * 3) / 4);
+    const frontBytes = img.maskedByteSize || Math.floor((img.maskedBase64Jpeg.length * 3) / 4);
+    const backBytes = img.backPage
+      ? img.backPage.maskedByteSize || Math.floor((img.backPage.maskedBase64Jpeg.length * 3) / 4)
+      : 0;
+    const imgBytes = frontBytes + backBytes;
     const wouldExceedCount = current.length >= clampedSize;
     const wouldExceedBytes =
       current.length > 0 && currentBytes + imgBytes > maxBytesPerBatch;
@@ -132,14 +136,32 @@ ${rubricSection}
 
   const input = [
     { type: 'text' as const, text: promptText },
-    ...batch.items.flatMap((item) => [
-      { type: 'text' as const, text: `[${item.anonId}]` },
-      {
-        type: 'image' as const,
-        data: item.maskedBase64Jpeg,
-        mime_type: 'image/jpeg' as const,
-      },
-    ]),
+    ...batch.items.flatMap((item) => {
+      if (item.backPage) {
+        return [
+          { type: 'text' as const, text: `[${item.anonId} · 1쪽(앞면)]` },
+          {
+            type: 'image' as const,
+            data: item.maskedBase64Jpeg,
+            mime_type: 'image/jpeg' as const,
+          },
+          { type: 'text' as const, text: `[${item.anonId} · 2쪽(뒷면) — 위 1쪽과 같은 학생의 이어지는 답안]` },
+          {
+            type: 'image' as const,
+            data: item.backPage.maskedBase64Jpeg,
+            mime_type: 'image/jpeg' as const,
+          },
+        ];
+      }
+      return [
+        { type: 'text' as const, text: `[${item.anonId}]` },
+        {
+          type: 'image' as const,
+          data: item.maskedBase64Jpeg,
+          mime_type: 'image/jpeg' as const,
+        },
+      ];
+    }),
   ];
 
   const parsed = await runStructuredInteraction({

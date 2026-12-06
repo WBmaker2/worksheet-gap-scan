@@ -1,6 +1,7 @@
 import { useRef, useState, type ChangeEvent, type DragEvent } from 'react';
 import {
   ArrowRight,
+  Bookmark,
   BookMarked,
   Camera,
   FileImage,
@@ -19,17 +20,22 @@ import type {
   LabeledMaskRect,
   MaskedImageItem,
   SamplePackId,
+  SavedRubricPreset,
 } from '../../types/worksheet';
 import { SAMPLE_PACKS_META } from '../../services/demo/subjectSamplePacks';
-import { extractExamDraftFromPhoto } from '../../services/gemini/geminiClient';
 import { assignAnonIds } from '../../services/image/anonymizer';
 import {
   convertPdfFileToImages,
   processMaskedSheet,
   readImageFileToDataUrl,
 } from '../../services/image/imagePrivacyProcessor';
+import {
+  extractDemoRubricTemplate,
+  extractRubricFromFile,
+} from '../../services/rubric/rubricExtractorService';
 import { MathText } from '../common/MathText';
 import { CameraScannerModal } from './CameraScannerModal';
+import { RubricLibraryModal } from './RubricLibraryModal';
 import { StandardSearchModal } from './StandardSearchModal';
 
 interface ExamSetupStepProps {
@@ -49,8 +55,29 @@ interface ExamSetupStepProps {
   onNextStep: () => void;
 }
 
-const SUBJECT_PRESETS = ['수학', '과학', '국어', '사회', '영어', '정보'];
+const SUBJECT_PRESETS = [
+  '국어',
+  '수학',
+  '영어',
+  '사회',
+  '역사',
+  '도덕',
+  '과학',
+  '실과·기술가정',
+  '정보',
+  '통합교과',
+  '예체능',
+  '공통수학1',
+  '통합과학1',
+  '통합사회1',
+  '한국사1',
+  '물리학',
+  '화학',
+  '생명과학',
+  '지구과학',
+];
 const GRADE_PRESETS = [
+  '초등 1~2학년',
   '초등 3학년',
   '초등 4학년',
   '초등 5학년',
@@ -60,6 +87,7 @@ const GRADE_PRESETS = [
   '중등 3학년',
   '고등 1학년',
   '고등 2학년',
+  '고등 3학년',
 ];
 
 function syncExamConfigWithQuestions(
@@ -115,6 +143,8 @@ export function ExamSetupStep({
   const [extractingDraft, setExtractingDraft] = useState(false);
   const [loadingPackId, setLoadingPackId] = useState<SamplePackId | null>(null);
   const [standardModalOpen, setStandardModalOpen] = useState(false);
+  const [rubricLibraryOpen, setRubricLibraryOpen] = useState(false);
+  const [rubricNotice, setRubricNotice] = useState<string | null>(null);
   const [cameraModalOpen, setCameraModalOpen] = useState(false);
 
   const questions =
@@ -210,7 +240,7 @@ export function ExamSetupStep({
       syncExamConfigWithQuestions(
         {
           ...examConfig,
-          subject: std.subject,
+          subject: std.courseName || std.subject,
           grade: std.grade,
           unitTitle: std.unitTitle,
           achievementStandard: `${std.code} ${std.statement}`,
@@ -218,6 +248,7 @@ export function ExamSetupStep({
         nextQuestions,
       ),
     );
+    setRubricNotice(`${std.code} (${std.courseName}) 성취기준과 추천 평가요소를 적용했습니다.`);
   };
 
   const ingestFiles = async (fileList: FileList | File[]) => {
@@ -330,51 +361,42 @@ export function ExamSetupStep({
     e.target.value = '';
     if (!file) return;
 
-    if (!apiKey.trim()) {
+    const isHwpx = file.name.toLowerCase().endsWith('.hwpx');
+    if (!isHwpx && !apiKey.trim()) {
       onOpenApiKeyModal();
       return;
     }
 
     setExtractingDraft(true);
     setUploadError(null);
+    setRubricNotice(null);
     try {
-      const loaded = await readImageFileToDataUrl(file);
-      const base64 = loaded.dataUrl.replace(/^data:image\/jpeg;base64,/, '');
-      const draft = await extractExamDraftFromPhoto(apiKey, base64);
-      const nextQuestions = questions.map((q, idx) =>
-        idx === safeActiveIdx
-          ? {
-              ...q,
-              questionText: draft.questionText || q.questionText,
-              modelAnswer: draft.modelAnswer || q.modelAnswer,
-              keyCriteria:
-                draft.keyCriteria && draft.keyCriteria.length > 0
-                  ? draft.keyCriteria
-                  : q.keyCriteria,
-            }
-          : q,
-      );
-      onChangeExamConfig(
-        syncExamConfigWithQuestions(
-          {
-            ...examConfig,
-            subject: draft.subject || examConfig.subject,
-            grade: draft.grade || examConfig.grade,
-            unitTitle: draft.unitTitle || examConfig.unitTitle,
-            achievementStandard: draft.achievementStandard || examConfig.achievementStandard,
-          },
-          nextQuestions,
-        ),
-      );
+      const result = await extractRubricFromFile({ file, apiKey });
+      onChangeExamConfig(result.examConfig);
+      setActiveQIndex(0);
+      setRubricNotice(result.summaryMessage);
     } catch (err) {
       setUploadError(
         err instanceof Error
-          ? `문제지 초안 추출 실패: ${err.message}`
-          : '문제지 사진에서 문항 초안을 추출하지 못했습니다.',
+          ? `활동지 루브릭 추출 실패: ${err.message}`
+          : '빈 활동지 파일에서 루브릭 초안을 추출하지 못했습니다.',
       );
     } finally {
       setExtractingDraft(false);
     }
+  };
+
+  const handleExtractDemoRubric = () => {
+    const result = extractDemoRubricTemplate();
+    onChangeExamConfig(result.examConfig);
+    setActiveQIndex(0);
+    setRubricNotice(result.summaryMessage);
+  };
+
+  const handleApplyRubricPreset = (preset: SavedRubricPreset) => {
+    onChangeExamConfig(preset.examConfig);
+    setActiveQIndex(0);
+    setRubricNotice(`"${preset.name}" 루브릭 프리셋을 불러왔습니다.`);
   };
 
   const handleSamplePackClick = async (packId: SamplePackId) => {
@@ -453,16 +475,26 @@ export function ExamSetupStep({
                 type="button"
                 data-testid="open-standard-search-btn"
                 onClick={() => setStandardModalOpen(true)}
-                className="inline-flex items-center gap-1.5 rounded-lg border border-[#0f5c5c]/40 bg-[#f2f9f8] px-3 py-1.5 text-xs font-bold text-[#0f5c5c] hover:bg-[#e6f2f1]"
+                className="inline-flex items-center gap-1.5 rounded-lg border border-[#0f5c5c]/40 bg-[#f2f9f8] px-2.5 py-1.5 text-xs font-bold text-[#0f5c5c] hover:bg-[#e6f2f1]"
               >
                 <BookMarked className="h-3.5 w-3.5" aria-hidden="true" />
-                <span>2022 성취기준 검색</span>
+                <span>2022 성취기준</span>
+              </button>
+
+              <button
+                type="button"
+                data-testid="open-rubric-library-btn"
+                onClick={() => setRubricLibraryOpen(true)}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-[#c8c3b6] bg-white px-2.5 py-1.5 text-xs font-semibold text-[#1c242b] hover:bg-[#efede7]"
+              >
+                <Bookmark className="h-3.5 w-3.5 text-[#0f5c5c]" aria-hidden="true" />
+                <span>내 루브릭 보관함</span>
               </button>
 
               <input
                 ref={promptPhotoRef}
                 type="file"
-                accept="image/*,.heic,.heif"
+                accept=".hwpx,.pdf,image/*,.heic,.heif"
                 onChange={handleExtractFromPromptPhoto}
                 className="hidden"
               />
@@ -470,17 +502,33 @@ export function ExamSetupStep({
                 type="button"
                 onClick={() => promptPhotoRef.current?.click()}
                 disabled={extractingDraft}
-                className="inline-flex items-center gap-1.5 rounded-lg border border-[#c8c3b6] bg-[#f7f6f2] px-3 py-1.5 text-xs font-semibold text-[#1c242b] transition-colors hover:bg-[#efede7] disabled:opacity-50"
+                className="inline-flex items-center gap-1.5 rounded-lg border border-[#c8c3b6] bg-[#f7f6f2] px-2.5 py-1.5 text-xs font-semibold text-[#1c242b] transition-colors hover:bg-[#efede7] disabled:opacity-50"
               >
                 {extractingDraft ? (
                   <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
                 ) : (
                   <Wand2 className="h-3.5 w-3.5 text-[#0f5c5c]" aria-hidden="true" />
                 )}
-                <span>문제지 사진 초안 추출</span>
+                <span>빈 활동지 자동 채우기 (.hwpx/PDF/사진)</span>
+              </button>
+
+              <button
+                type="button"
+                data-testid="demo-rubric-extract-btn"
+                onClick={handleExtractDemoRubric}
+                className="inline-flex items-center gap-1 rounded-lg border border-dashed border-[#0f5c5c]/40 bg-white px-2 py-1.5 text-[11px] font-semibold text-[#0f5c5c] hover:bg-[#f2f9f8]"
+              >
+                <Sparkles className="h-3 w-3" aria-hidden="true" />
+                <span>자동 추출 체험</span>
               </button>
             </div>
           </div>
+
+          {rubricNotice && (
+            <div className="rounded-xl border border-[#a7f3d0] bg-[#ecfdf5] px-3 py-2 text-xs font-medium text-[#065f46]">
+              {rubricNotice}
+            </div>
+          )}
 
           <div className="grid gap-3 sm:grid-cols-4">
             <div>
@@ -891,6 +939,14 @@ export function ExamSetupStep({
         open={standardModalOpen}
         onSelectStandard={handleApplyCurriculumStandard}
         onClose={() => setStandardModalOpen(false)}
+      />
+
+      <RubricLibraryModal
+        open={rubricLibraryOpen}
+        currentExamConfig={examConfig}
+        currentMaskRects={globalMaskRects}
+        onApplyPreset={handleApplyRubricPreset}
+        onClose={() => setRubricLibraryOpen(false)}
       />
 
       <CameraScannerModal

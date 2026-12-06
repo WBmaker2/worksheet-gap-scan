@@ -9,6 +9,7 @@ import { MisconceptionChartTab } from './components/dashboard/MisconceptionChart
 import { MultiClassCompareModal } from './components/dashboard/MultiClassCompareModal';
 import { RemedialWorksheetTab } from './components/dashboard/RemedialWorksheetTab';
 import { RetestComparisonTab } from './components/dashboard/RetestComparisonTab';
+import { SemesterPortfolioModal } from './components/dashboard/SemesterPortfolioModal';
 import { StudentFeedbackTab } from './components/dashboard/StudentFeedbackTab';
 import { PrivacyMaskingStep } from './components/masking/PrivacyMaskingStep';
 import { AnswerReviewStep } from './components/review/AnswerReviewStep';
@@ -119,6 +120,7 @@ export function App() {
   const [apiKeyModalOpen, setApiKeyModalOpen] = useState(false);
   const [sessionsModalOpen, setSessionsModalOpen] = useState(false);
   const [multiClassModalOpen, setMultiClassModalOpen] = useState(false);
+  const [portfolioModalOpen, setPortfolioModalOpen] = useState(false);
   const [tvModalOpen, setTvModalOpen] = useState(false);
   const [savedSessions, setSavedSessions] = useState<WorksheetSession[]>([]);
   const [session, setSession] = useState<WorksheetSession>(() => createEmptySession());
@@ -523,6 +525,10 @@ export function App() {
           void refreshSavedSessions();
           setMultiClassModalOpen(true);
         }}
+        onOpenPortfolioModal={() => {
+          void refreshSavedSessions();
+          setPortfolioModalOpen(true);
+        }}
         onResetNewSession={handleResetNewSession}
       />
 
@@ -595,6 +601,7 @@ export function App() {
             images={session.images}
             globalMaskRects={session.globalMaskRects}
             contrastBoost={session.contrastBoost}
+            shadowRemoval={Boolean(session.shadowRemoval)}
             privacyConfirmed={session.privacyConfirmed}
             hasApiKey={Boolean(apiKey.trim())}
             isDemoMode={session.isDemoMode}
@@ -604,8 +611,17 @@ export function App() {
             onUpdateContrastBoost={(boost: number) =>
               setSession((prev) => ({ ...prev, contrastBoost: boost }))
             }
+            onUpdateShadowRemoval={(enabled: boolean) =>
+              setSession((prev) => ({ ...prev, shadowRemoval: enabled }))
+            }
             onUpdateImages={(nextImages: MaskedImageItem[]) =>
-              setSession((prev) => ({ ...prev, images: nextImages }))
+              setSession((prev) => ({
+                ...prev,
+                images: nextImages,
+                pageGroupingMode: nextImages.some((img) => Boolean(img.backPage))
+                  ? 'double-sided'
+                  : 'single',
+              }))
             }
             onTogglePrivacyConfirmed={(confirmed: boolean) =>
               setSession((prev) => ({ ...prev, privacyConfirmed: confirmed }))
@@ -717,6 +733,8 @@ export function App() {
             {dashboardTab === 'worksheet' && (
               <div role="tabpanel" aria-labelledby="dashboard-tab-worksheet">
                 <RemedialWorksheetTab
+                  apiKey={apiKey}
+                  isDemoMode={session.isDemoMode}
                   examConfig={session.examConfig}
                   verifiedStats={session.verifiedStats as VerifiedStatsReport}
                   remedialPackage={session.remedialPackage as RemedialPackage}
@@ -801,6 +819,15 @@ export function App() {
         currentSession={session}
         savedSessions={savedSessions}
         onClose={() => setMultiClassModalOpen(false)}
+      />
+
+      <SemesterPortfolioModal
+        open={portfolioModalOpen}
+        apiKey={apiKey}
+        isDemoMode={session.isDemoMode}
+        currentSession={session}
+        savedSessions={savedSessions}
+        onClose={() => setPortfolioModalOpen(false)}
       />
     </div>
   );

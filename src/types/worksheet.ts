@@ -53,6 +53,19 @@ export interface ExamConfig {
   deepAnalysis: boolean;
 }
 
+export interface MaskedBackPage {
+  sourceDataUrl: string;
+  width: number;
+  height: number;
+  customMaskRects: LabeledMaskRect[] | null;
+  rotationDeg: 0 | 90 | 180 | 270;
+  maskedDataUrl: string;
+  maskedBase64Jpeg: string;
+  maskedWidth: number;
+  maskedHeight: number;
+  maskedByteSize: number;
+}
+
 export interface MaskedImageItem {
   anonId: string;
   orderIndex: number;
@@ -63,6 +76,8 @@ export interface MaskedImageItem {
   /** Optional per-sheet multi-mask override; null uses session globalMaskRects */
   customMaskRects: LabeledMaskRect[] | null;
   rotationDeg: 0 | 90 | 180 | 270;
+  /** Document scan shadow removal / background flattening */
+  shadowRemoval?: boolean;
   /** Processed masked JPEG data URL (data:image/jpeg;base64,...) */
   maskedDataUrl: string;
   /** Raw base64 payload (without data URL prefix) sent to Gemini API */
@@ -70,6 +85,8 @@ export interface MaskedImageItem {
   maskedWidth: number;
   maskedHeight: number;
   maskedByteSize: number;
+  /** Optional paired back page when double-sided (2 pages = 1 student) mode is enabled */
+  backPage?: MaskedBackPage | null;
 }
 
 export interface ParsedQuestionResponse {
@@ -210,10 +227,36 @@ export interface StudentFeedbackRow {
   seTeukObservationMemo: string;
 }
 
+export interface DetectiveCaseItem {
+  caseNumber: number;
+  clusterId: string;
+  clusterTitle: string;
+  characterName: string;
+  fictionalWrongWork: string;
+  missionPrompt: string;
+  clueHint: string;
+  correctExplanation: string;
+}
+
+export interface DetectiveWorksheet {
+  worksheetTitle: string;
+  subtitle: string;
+  cases: DetectiveCaseItem[];
+}
+
+export interface SavedRubricPreset {
+  id: string;
+  name: string;
+  updatedAt: number;
+  examConfig: ExamConfig;
+  globalMaskRects: LabeledMaskRect[];
+}
+
 export interface RemedialPackage {
   fiveMinuteReteachScript: string;
   worksheets: RemedialWorksheet[];
   enrichmentWorksheet?: EnrichmentWorksheet | null;
+  detectiveWorksheet?: DetectiveWorksheet | null;
   studentFeedbacks: StudentFeedbackRow[];
 }
 
@@ -255,6 +298,8 @@ export interface WorksheetSession {
   examConfig: ExamConfig;
   globalMaskRects: LabeledMaskRect[];
   contrastBoost: number;
+  shadowRemoval?: boolean;
+  pageGroupingMode?: 'single' | 'double-sided';
   privacyConfirmed: boolean;
   images: MaskedImageItem[];
   parsedAnswers: ParsedStudentAnswer[];

@@ -55,9 +55,9 @@ export function convertSeTeukToneOffline(memo: string, tone: SeTeukTone): string
   const trimmed = memo.trim();
   if (!trimmed) return '';
 
-  // Strip trailing sentence endings to re-style cleanly
+  // Split sentences without breaking numbered headings like "5. 분수의 덧셈"
   const sentences = trimmed
-    .split(/(?<=[.!?])\s+/)
+    .split(/(?<=[^\d][.!?])\s+/)
     .map((s) => s.trim())
     .filter(Boolean);
 

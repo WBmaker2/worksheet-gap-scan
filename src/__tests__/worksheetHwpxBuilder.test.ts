@@ -144,8 +144,8 @@ describe('worksheetHwpxBuilder (v2 with embedded PNG visualAid & enrichment)', (
 
     const bundleZip = await JSZip.loadAsync(bundle.bytes);
     const hwpxFiles = Object.keys(bundleZip.files).filter((f) => f.endsWith('.hwpx'));
-    // 3 remedial + 1 enrichment + 1 teacher report + 1 feedback cards = 6 .hwpx files
-    expect(hwpxFiles.length).toBe(remedialPackage.worksheets.length + 3);
+    // 3 remedial + 1 enrichment + 1 teacher report + 1 feedback cards + 1 detective worksheet = 7 .hwpx files
+    expect(hwpxFiles.length).toBe(remedialPackage.worksheets.length + 4);
 
     // Verify standalone feedback cards .hwpx
     const cards = await buildFeedbackCardsHwpx(

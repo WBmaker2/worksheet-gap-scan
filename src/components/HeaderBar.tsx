@@ -6,6 +6,7 @@ import {
   KeyRound,
   ScanSearch,
   ShieldCheck,
+  TrendingUp,
   WifiOff,
 } from 'lucide-react';
 
@@ -22,6 +23,7 @@ interface HeaderBarProps {
   onOpenApiKeyModal: () => void;
   onOpenSessionsModal: () => void;
   onOpenMultiClassModal: () => void;
+  onOpenPortfolioModal?: () => void;
   onResetNewSession: () => void;
 }
 
@@ -33,6 +35,7 @@ export function HeaderBar({
   onOpenApiKeyModal,
   onOpenSessionsModal,
   onOpenMultiClassModal,
+  onOpenPortfolioModal,
   onResetNewSession,
 }: HeaderBarProps) {
   const [installPrompt, setInstallPrompt] = useState<BeforeInstallPromptEvent | null>(null);
@@ -139,15 +142,28 @@ export function HeaderBar({
           )}
 
           {completedSessionCount >= 1 && (
-            <button
-              type="button"
-              data-testid="header-multiclass-btn"
-              onClick={onOpenMultiClassModal}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-[#dfdcd3] bg-white px-3 py-1.5 text-xs font-semibold text-[#1c242b] transition-colors hover:bg-[#f7f6f2]"
-            >
-              <BarChart3 className="h-4 w-4 text-[#0f5c5c]" aria-hidden="true" />
-              <span>다학급 비교</span>
-            </button>
+            <>
+              <button
+                type="button"
+                data-testid="header-multiclass-btn"
+                onClick={onOpenMultiClassModal}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-[#dfdcd3] bg-white px-3 py-1.5 text-xs font-semibold text-[#1c242b] transition-colors hover:bg-[#f7f6f2]"
+              >
+                <BarChart3 className="h-4 w-4 text-[#0f5c5c]" aria-hidden="true" />
+                <span>다학급 비교</span>
+              </button>
+              {onOpenPortfolioModal && (
+                <button
+                  type="button"
+                  data-testid="header-portfolio-btn"
+                  onClick={onOpenPortfolioModal}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-[#dfdcd3] bg-white px-3 py-1.5 text-xs font-semibold text-[#1c242b] transition-colors hover:bg-[#f7f6f2]"
+                >
+                  <TrendingUp className="h-4 w-4 text-[#0f5c5c]" aria-hidden="true" />
+                  <span>학기 포트폴리오</span>
+                </button>
+              )}
+            </>
           )}
 
           <button
