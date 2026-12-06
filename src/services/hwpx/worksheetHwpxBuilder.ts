@@ -22,6 +22,10 @@ import {
 } from './templates/containerXml';
 import { buildContentHpf, type HpfBinaryItem } from './templates/contentHpf';
 import { buildEnrichmentWorksheetSectionXml } from './templates/enrichmentWorksheetXml';
+import {
+  buildFeedbackCardsSectionXml,
+  type FeedbackCardsHwpxOptions,
+} from './templates/feedbackCardsXml';
 import { buildHeaderXml } from './templates/headerXml';
 import {
   buildStudentWorksheetSectionXml,
@@ -193,6 +197,28 @@ export async function buildTeacherReportHwpx(
   return { bytes, filename };
 }
 
+export async function buildFeedbackCardsHwpx(
+  examConfig: ExamConfig,
+  feedbacks: RemedialPackage['studentFeedbacks'],
+  options: FeedbackCardsHwpxOptions = {},
+): Promise<{ bytes: Uint8Array; filename: string }> {
+  const title = `개별피드백카드_${examConfig.unitTitle || examConfig.subject || '학급'}`;
+  const section0Xml = buildFeedbackCardsSectionXml(examConfig, feedbacks, options);
+  const previewText = [
+    title,
+    `총 ${feedbacks.length}명 개별 피드백 카드 (${options.cardsPerPage ?? 4}분할)`,
+  ].join('\n');
+
+  const bytes = await packageHwpxArchive({
+    title,
+    section0Xml,
+    previewText,
+  });
+
+  const filename = `개별피드백카드_절취인쇄용_${sanitizeFilename(examConfig.unitTitle || examConfig.subject || '학급')}.hwpx`;
+  return { bytes, filename };
+}
+
 export async function buildAllWorksheetsZip(
   examConfig: ExamConfig,
   verifiedStats: VerifiedStatsReport,
@@ -230,6 +256,15 @@ export async function buildAllWorksheetsZip(
     retestComparison,
   );
   bundleZip.file(teacherReport.filename, teacherReport.bytes);
+
+  if (remedialPackage.studentFeedbacks.length > 0) {
+    const cards = await buildFeedbackCardsHwpx(
+      examConfig,
+      remedialPackage.studentFeedbacks,
+      { cardsPerPage: 4 },
+    );
+    bundleZip.file(cards.filename, cards.bytes);
+  }
 
   const bytes = await bundleZip.generateAsync({
     type: 'uint8array',

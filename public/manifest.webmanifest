@@ -1,0 +1,19 @@
+{
+  "name": "오개념 스캔 스튜디오 — 서술형 활동지 분석 & 보충학습지 생성기",
+  "short_name": "오개념 스캔",
+  "description": "서술형 활동지 사진 다건 비식별화 분석, 오개념 유형 분류 및 맞춤 보충학습지(.hwpx/KaTeX) 자동 생성 교사 스튜디오",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#f7f6f2",
+  "theme_color": "#0f5c5c",
+  "lang": "ko",
+  "icons": [
+    {
+      "src": "./icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}

@@ -1,14 +1,31 @@
-import { Clock, FolderOpen, PlusCircle, Trash2, X } from 'lucide-react';
+import { useRef, type ChangeEvent } from 'react';
+import {
+  BarChart3,
+  Clock,
+  CopyPlus,
+  Download,
+  FolderOpen,
+  PlusCircle,
+  Share2,
+  Trash2,
+  Upload,
+  X,
+} from 'lucide-react';
 import type { WorksheetSession } from '../types/worksheet';
 import { NativeDialog } from './common/NativeDialog';
 
 interface SessionHistoryModalProps {
   open: boolean;
   sessions: WorksheetSession[];
-  currentSessionId: string;
+  currentSession: WorksheetSession;
   onLoadSession: (session: WorksheetSession) => void;
   onDeleteSession: (id: string) => void;
   onStartNew: () => void;
+  onCloneForNextClass: (baseSession: WorksheetSession) => void;
+  onOpenMultiClassCompare: () => void;
+  onExportRubricJson: (target: WorksheetSession) => void;
+  onExportSessionBackupJson: (target: WorksheetSession) => void;
+  onImportJsonFile: (file: File) => void;
   onClose: () => void;
 }
 
@@ -22,26 +39,50 @@ const STEP_NAMES: Record<number, string> = {
 export function SessionHistoryModal({
   open,
   sessions,
-  currentSessionId,
+  currentSession,
   onLoadSession,
   onDeleteSession,
   onStartNew,
+  onCloneForNextClass,
+  onOpenMultiClassCompare,
+  onExportRubricJson,
+  onExportSessionBackupJson,
+  onImportJsonFile,
   onClose,
 }: SessionHistoryModalProps) {
+  const jsonInputRef = useRef<HTMLInputElement | null>(null);
+
+  const handleFileChange = (e: ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (file) {
+      onImportJsonFile(file);
+      onClose();
+    }
+  };
+
   return (
     <NativeDialog
       open={open}
       onClose={onClose}
       ariaLabelledBy="session-history-title"
-      className="max-w-xl"
+      className="max-w-2xl"
     >
+      <input
+        ref={jsonInputRef}
+        type="file"
+        accept=".json,application/json"
+        onChange={handleFileChange}
+        className="hidden"
+      />
+
       <div className="flex items-center justify-between border-b border-[#dfdcd3] px-6 py-4">
         <div>
           <h1 id="session-history-title" className="text-base font-bold text-[#1c242b]">
-            최근 분석 세션 (브라우저 IndexedDB 로컬 보관)
+            최근 분석 세션 · 다학급 복제 · JSON 공유
           </h1>
           <p className="text-xs text-[#6c7682]">
-            배치 파싱 체크포인트와 분석 결과가 자동 저장되어 새로고침 후에도 이어서 작업할 수 있습니다.
+            같은 평가 기준으로 다음 반을 연속 분석하거나, 동학년 교사와 루브릭/세션 `.json` 파일을 공유할 수 있습니다.
           </p>
         </div>
         <button
@@ -54,7 +95,39 @@ export function SessionHistoryModal({
         </button>
       </div>
 
-      <div className="max-h-[55dvh] space-y-2.5 overflow-y-auto px-6 py-4">
+      {/* Share / Backup / Import Quick Bar */}
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#efede7] bg-[#faf9f6] px-6 py-3">
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            data-testid="export-rubric-json-btn"
+            onClick={() => onExportRubricJson(currentSession)}
+            className="inline-flex items-center gap-1.5 rounded-lg border border-[#c8c3b6] bg-white px-3 py-1.5 text-xs font-semibold text-[#1c242b] hover:bg-[#efede7]"
+          >
+            <Share2 className="h-3.5 w-3.5 text-[#0f5c5c]" aria-hidden="true" />
+            <span>현재 루브릭·가림막 공유 (.json)</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => onExportSessionBackupJson(currentSession)}
+            className="inline-flex items-center gap-1.5 rounded-lg border border-[#c8c3b6] bg-white px-3 py-1.5 text-xs font-semibold text-[#1c242b] hover:bg-[#efede7]"
+          >
+            <Download className="h-3.5 w-3.5 text-[#4a5562]" aria-hidden="true" />
+            <span>익명 세션 백업 (.json)</span>
+          </button>
+        </div>
+
+        <button
+          type="button"
+          onClick={() => jsonInputRef.current?.click()}
+          className="inline-flex items-center gap-1.5 rounded-lg border border-[#0f5c5c]/40 bg-[#f2f9f8] px-3 py-1.5 text-xs font-bold text-[#0f5c5c] hover:bg-[#e6f2f1]"
+        >
+          <Upload className="h-3.5 w-3.5" aria-hidden="true" />
+          <span>JSON 불러오기</span>
+        </button>
+      </div>
+
+      <div className="max-h-[48dvh] space-y-2.5 overflow-y-auto px-6 py-4">
         {sessions.length === 0 ? (
           <div className="rounded-xl border border-dashed border-[#c8c3b6] bg-[#f7f6f2] px-6 py-10 text-center">
             <FolderOpen className="mx-auto mb-2 h-8 w-8 text-[#94a3b8]" aria-hidden="true" />
@@ -65,7 +138,7 @@ export function SessionHistoryModal({
           </div>
         ) : (
           sessions.map((s) => {
-            const isCurrent = s.id === currentSessionId;
+            const isCurrent = s.id === currentSession.id;
             const dateStr = new Intl.DateTimeFormat('ko-KR', {
               month: 'short',
               day: 'numeric',
@@ -76,25 +149,23 @@ export function SessionHistoryModal({
             return (
               <div
                 key={s.id}
-                className={`flex items-center justify-between gap-3 rounded-xl border p-3.5 transition-colors ${
+                className={`flex flex-wrap items-center justify-between gap-3 rounded-xl border p-3.5 transition-colors ${
                   isCurrent
                     ? 'border-[#0f5c5c] bg-[#f2f9f8]'
                     : 'border-[#dfdcd3] bg-white hover:bg-[#f7f6f2]'
                 }`}
               >
                 <div className="min-w-0 flex-1">
-                  <div className="flex flex-wrap items-center gap-2">
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <span className="rounded bg-[#1c242b] px-2 py-0.5 text-[11px] font-bold text-white">
+                      {s.classLabel || '1반'}
+                    </span>
                     <span className="truncate text-sm font-semibold text-[#1c242b]">
                       {s.title || `${s.examConfig.subject || '미지정'} 활동지 분석`}
                     </span>
                     <span className="rounded-full bg-[#efede7] px-2 py-0.5 text-[11px] font-medium text-[#4a5562]">
                       {STEP_NAMES[s.step] ?? `${s.step}단계`}
                     </span>
-                    {s.isDemoMode && (
-                      <span className="rounded-full bg-[#fef3c7] px-2 py-0.5 text-[11px] font-medium text-[#92400e]">
-                        샘플
-                      </span>
-                    )}
                     {isCurrent && (
                       <span className="rounded-full bg-[#0f5c5c] px-2 py-0.5 text-[11px] font-semibold text-white">
                         현재 열림
@@ -112,6 +183,18 @@ export function SessionHistoryModal({
                 </div>
 
                 <div className="flex shrink-0 items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onCloneForNextClass(s);
+                      onClose();
+                    }}
+                    title="같은 평가 기준·가림막으로 다음 반 분석 시작"
+                    className="inline-flex items-center gap-1 rounded-lg border border-[#0f5c5c]/30 bg-[#f2f9f8] px-2.5 py-1.5 text-xs font-semibold text-[#0f5c5c] hover:bg-[#e6f2f1]"
+                  >
+                    <CopyPlus className="h-3.5 w-3.5" aria-hidden="true" />
+                    <span>다음 반 복제</span>
+                  </button>
                   <button
                     type="button"
                     onClick={() => {
@@ -137,18 +220,32 @@ export function SessionHistoryModal({
         )}
       </div>
 
-      <div className="flex items-center justify-between border-t border-[#dfdcd3] bg-[#f7f6f2] px-6 py-3.5">
-        <button
-          type="button"
-          onClick={() => {
-            onStartNew();
-            onClose();
-          }}
-          className="inline-flex items-center gap-1.5 rounded-lg bg-[#0f5c5c] px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-[#0b4747]"
-        >
-          <PlusCircle className="h-4 w-4" aria-hidden="true" />
-          <span>새 분석 시작</span>
-        </button>
+      <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[#dfdcd3] bg-[#f7f6f2] px-6 py-3.5">
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={() => {
+              onStartNew();
+              onClose();
+            }}
+            className="inline-flex items-center gap-1.5 rounded-lg bg-[#0f5c5c] px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-[#0b4747]"
+          >
+            <PlusCircle className="h-4 w-4" aria-hidden="true" />
+            <span>새 분석 시작</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              onClose();
+              onOpenMultiClassCompare();
+            }}
+            className="inline-flex items-center gap-1.5 rounded-lg border border-[#c8c3b6] bg-white px-3.5 py-1.5 text-xs font-semibold text-[#1c242b] hover:bg-[#efede7]"
+          >
+            <BarChart3 className="h-4 w-4 text-[#0f5c5c]" aria-hidden="true" />
+            <span>다학급 비교 열기</span>
+          </button>
+        </div>
         <button
           type="button"
           onClick={onClose}

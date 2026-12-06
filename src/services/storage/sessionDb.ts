@@ -103,6 +103,14 @@ export function normalizeSession(raw: unknown): WorksheetSession {
 
   return {
     ...(s as unknown as WorksheetSession),
+    assessmentGroupId:
+      typeof s.assessmentGroupId === 'string' && s.assessmentGroupId.trim()
+        ? s.assessmentGroupId
+        : String(s.id ?? `group-${Date.now()}`),
+    classLabel:
+      typeof s.classLabel === 'string' && s.classLabel.trim()
+        ? s.classLabel
+        : '1반',
     examConfig,
     globalMaskRects,
     images,

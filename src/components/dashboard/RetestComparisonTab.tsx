@@ -16,9 +16,10 @@ import type {
   MaskedImageItem,
   ParsedStudentAnswer,
   RetestRoundData,
+  SamplePackId,
   VerifiedStatsReport,
 } from '../../types/worksheet';
-import { buildDemoRetestRound } from '../../services/demo/sampleClassData';
+import { buildSamplePackRetest } from '../../services/demo/subjectSamplePacks';
 import { runRetestMisconceptionMapping } from '../../services/gemini/analysisPipeline';
 import {
   parseSingleBatchWithGemini,
@@ -41,6 +42,7 @@ import { sanitizeFilename } from '../../services/hwpx/xmlEscape';
 interface RetestComparisonTabProps {
   apiKey: string;
   isDemoMode: boolean;
+  demoPackId?: SamplePackId;
   examConfig: ExamConfig;
   globalMaskRects: LabeledMaskRect[];
   contrastBoost: number;
@@ -55,6 +57,7 @@ interface RetestComparisonTabProps {
 export function RetestComparisonTab({
   apiKey,
   isDemoMode,
+  demoPackId = 'math-elem5',
   examConfig,
   globalMaskRects,
   contrastBoost,
@@ -80,8 +83,8 @@ export function RetestComparisonTab({
     setErrorMsg(null);
     setStatusText('사후 재평가 샘플 활동지(12장) 오개념 해소율 분석 중...');
     try {
-      await sleep(500);
-      const demoRound = buildDemoRetestRound(baselineImages, baselineAnswers);
+      await sleep(450);
+      const demoRound = buildSamplePackRetest(demoPackId, baselineImages, baselineAnswers);
       onSaveRetestRound(demoRound);
     } finally {
       setRunning(false);
@@ -163,7 +166,7 @@ export function RetestComparisonTab({
       }
 
       if (isDemoMode || !apiKey.trim()) {
-        const demoRound = buildDemoRetestRound(maskedImages, baselineAnswers);
+        const demoRound = buildSamplePackRetest(demoPackId, maskedImages, baselineAnswers);
         onSaveRetestRound(demoRound);
         return;
       }

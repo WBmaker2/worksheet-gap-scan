@@ -238,9 +238,17 @@ export interface BatchQueueProgress {
   rateLimitHits: number;
 }
 
+export type SamplePackId = 'math-elem5' | 'science-mid2' | 'korean-mid1' | 'social-elem6';
+
+export type SeTeukTone = 'elementary' | 'middle' | 'high';
+
 export interface WorksheetSession {
   id: string;
   title: string;
+  /** Shared ID linking multiple classes taking the same assessment */
+  assessmentGroupId: string;
+  /** Class label such as "5-1", "중2-3" */
+  classLabel: string;
   createdAt: number;
   updatedAt: number;
   step: WorkflowStep;
@@ -255,4 +263,5 @@ export interface WorksheetSession {
   remedialPackage: RemedialPackage | null;
   retestRound?: RetestRoundData | null;
   isDemoMode: boolean;
+  demoPackId?: SamplePackId;
 }

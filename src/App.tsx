@@ -1,11 +1,12 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { BarChart3, ClipboardList, FileText, TrendingUp } from 'lucide-react';
+import { BarChart3, ClipboardList, CopyPlus, FileText, TrendingUp } from 'lucide-react';
 import { ApiKeyModal } from './components/ApiKeyModal';
 import { HeaderBar } from './components/HeaderBar';
 import { SessionHistoryModal } from './components/SessionHistoryModal';
 import { StepIndicator } from './components/StepIndicator';
 import { ClassroomPresentationModal } from './components/dashboard/ClassroomPresentationModal';
 import { MisconceptionChartTab } from './components/dashboard/MisconceptionChartTab';
+import { MultiClassCompareModal } from './components/dashboard/MultiClassCompareModal';
 import { RemedialWorksheetTab } from './components/dashboard/RemedialWorksheetTab';
 import { RetestComparisonTab } from './components/dashboard/RetestComparisonTab';
 import { StudentFeedbackTab } from './components/dashboard/StudentFeedbackTab';
@@ -15,9 +16,11 @@ import { ExamSetupStep } from './components/setup/ExamSetupStep';
 import { useBatchParser } from './hooks/useBatchParser';
 import { useWorksheetAnalysis } from './hooks/useWorksheetAnalysis';
 import {
-  DEMO_EXAM_CONFIG,
-  generateDemoMaskedSheets,
-} from './services/demo/sampleClassData';
+  generateSamplePackSheets,
+  getSamplePackExamConfig,
+  SAMPLE_PACKS_META,
+} from './services/demo/subjectSamplePacks';
+import { sanitizeFilename } from './services/hwpx/xmlEscape';
 import { clearLocalFilenameLookup } from './services/image/anonymizer';
 import { MULTI_MASK_PRESETS } from './services/image/imagePrivacyProcessor';
 import { computeRetestComparison } from './services/stats/retestDiffCalculator';
@@ -30,6 +33,12 @@ import {
   saveSession,
   saveStoredApiKey,
 } from './services/storage/sessionDb';
+import {
+  buildRubricTemplateJson,
+  buildSessionBackupJson,
+  parseImportedJson,
+  triggerJsonDownload,
+} from './services/storage/sessionExporter';
 import type {
   EnrichmentWorksheet,
   ExamConfig,
@@ -39,6 +48,7 @@ import type {
   RemedialPackage,
   RemedialWorksheet,
   RetestRoundData,
+  SamplePackId,
   StudentFeedbackRow,
   VerifiedStatsReport,
   WorkflowStep,
@@ -67,8 +77,11 @@ const EMPTY_EXAM_CONFIG: ExamConfig = {
 
 function createEmptySession(): WorksheetSession {
   const now = Date.now();
+  const id = `session-${now}-${Math.random().toString(36).slice(2, 7)}`;
   return {
-    id: `session-${now}-${Math.random().toString(36).slice(2, 7)}`,
+    id,
+    assessmentGroupId: `group-${now}-${Math.random().toString(36).slice(2, 6)}`,
+    classLabel: '1반',
     title: '새 서술형 활동지 분석',
     createdAt: now,
     updatedAt: now,
@@ -91,12 +104,21 @@ function createEmptySession(): WorksheetSession {
   };
 }
 
+function suggestNextClassLabel(currentLabel: string): string {
+  const match = currentLabel.match(/^(.*?)(\d+)(\s*반?)$/);
+  if (match) {
+    return `${match[1]}${Number(match[2]) + 1}${match[3]}`;
+  }
+  return `${currentLabel} (다음 반)`;
+}
+
 type DashboardTabId = 'report' | 'worksheet' | 'feedback' | 'retest';
 
 export function App() {
   const [apiKey, setApiKey] = useState<string>(() => loadStoredApiKey());
   const [apiKeyModalOpen, setApiKeyModalOpen] = useState(false);
   const [sessionsModalOpen, setSessionsModalOpen] = useState(false);
+  const [multiClassModalOpen, setMultiClassModalOpen] = useState(false);
   const [tvModalOpen, setTvModalOpen] = useState(false);
   const [savedSessions, setSavedSessions] = useState<WorksheetSession[]>([]);
   const [session, setSession] = useState<WorksheetSession>(() => createEmptySession());
@@ -114,7 +136,7 @@ export function App() {
   }, []);
 
   const refreshSavedSessions = useCallback(async () => {
-    const list = await listSessions(15);
+    const list = await listSessions(20);
     setSavedSessions(list);
   }, []);
 
@@ -141,7 +163,7 @@ export function App() {
         updatedAt: Date.now(),
       };
       void saveSession(toSave).then(() => refreshSavedSessions());
-    }, 400);
+    }, 350);
 
     return () => {
       if (persistTimerRef.current) {
@@ -194,6 +216,7 @@ export function App() {
   const batchParser = useBatchParser({
     apiKey,
     isDemoMode: session.isDemoMode,
+    demoPackId: session.demoPackId ?? 'math-elem5',
     examConfig: session.examConfig,
     images: session.images,
     parsedAnswers: session.parsedAnswers,
@@ -217,6 +240,12 @@ export function App() {
     return 1;
   }, [session]);
 
+  const completedSessionCount = useMemo(() => {
+    const ids = new Set(savedSessions.filter((s) => s.verifiedStats).map((s) => s.id));
+    if (session.verifiedStats) ids.add(session.id);
+    return ids.size;
+  }, [savedSessions, session]);
+
   const retestComparison = useMemo(() => {
     if (!session.verifiedStats || !session.retestRound?.verifiedStats) return null;
     return computeRetestComparison(
@@ -225,24 +254,21 @@ export function App() {
     );
   }, [session.verifiedStats, session.retestRound]);
 
-  const handleLoadDemoClass = async () => {
+  const handleLoadSamplePack = async (packId: SamplePackId) => {
     clearLocalFilenameLookup();
-    const demoImages = await generateDemoMaskedSheets();
+    const examConfig = getSamplePackExamConfig(packId);
+    const demoImages = await generateSamplePackSheets(packId);
+    const meta = SAMPLE_PACKS_META.find((p) => p.id === packId);
     const now = Date.now();
     setSession({
-      id: `demo-${now}`,
-      title: '수학 · 5. 분수의 덧셈과 뺄셈 (샘플 2문항 · 12명)',
+      id: `demo-${packId}-${now}`,
+      assessmentGroupId: `group-demo-${packId}`,
+      classLabel: `${examConfig.grade.replace(/\D/g, '') || '1'}-1반`,
+      title: `${examConfig.subject} · ${examConfig.unitTitle} (샘플 ${meta?.studentCount ?? demoImages.length}명)`,
       createdAt: now,
       updatedAt: now,
       step: 2,
-      examConfig: {
-        ...DEMO_EXAM_CONFIG,
-        keyCriteria: [...DEMO_EXAM_CONFIG.keyCriteria],
-        questions: DEMO_EXAM_CONFIG.questions.map((q) => ({
-          ...q,
-          keyCriteria: [...q.keyCriteria],
-        })),
-      },
+      examConfig,
       globalMaskRects: MULTI_MASK_PRESETS['top-right'].rects.map((r) => ({ ...r })),
       contrastBoost: 20,
       privacyConfirmed: false,
@@ -253,10 +279,99 @@ export function App() {
       remedialPackage: null,
       retestRound: null,
       isDemoMode: true,
+      demoPackId: packId,
     });
     showToast(
-      '초5 수학 2문항 샘플 학급(12명)을 불러왔습니다. 상단 이름칸과 하단 서명 다중 가림막을 확인해 보세요.',
+      `${examConfig.grade} ${examConfig.subject} 샘플 학급(${demoImages.length}명)을 불러왔습니다.`,
     );
+  };
+
+  const handleCloneForNextClass = (base: WorksheetSession) => {
+    clearLocalFilenameLookup();
+    const now = Date.now();
+    const nextClass = suggestNextClassLabel(base.classLabel || '1반');
+    setSession({
+      id: `session-${now}-${Math.random().toString(36).slice(2, 6)}`,
+      assessmentGroupId: base.assessmentGroupId,
+      classLabel: nextClass,
+      title: base.title,
+      createdAt: now,
+      updatedAt: now,
+      step: 1,
+      examConfig: {
+        ...base.examConfig,
+        keyCriteria: [...base.examConfig.keyCriteria],
+        questions: base.examConfig.questions.map((q) => ({
+          ...q,
+          keyCriteria: [...q.keyCriteria],
+        })),
+      },
+      globalMaskRects: base.globalMaskRects.map((r) => ({ ...r })),
+      contrastBoost: base.contrastBoost,
+      privacyConfirmed: false,
+      images: [],
+      parsedAnswers: [],
+      completedBatchIds: [],
+      verifiedStats: null,
+      remedialPackage: null,
+      retestRound: null,
+      isDemoMode: false,
+    });
+    setDashboardTab('report');
+    setSelectedClusterId('');
+    showToast(
+      `'${nextClass}' 세션을 같은 평가 기준·가림막으로 복제했습니다. 새 활동지 사진을 올려주세요.`,
+    );
+  };
+
+  const handleExportRubricJson = (target: WorksheetSession) => {
+    const json = buildRubricTemplateJson(target);
+    const filename = `루브릭공유_${sanitizeFilename(target.examConfig.unitTitle || target.examConfig.subject || '서술형')}.json`;
+    triggerJsonDownload(json, filename);
+    showToast('학생 데이터 없는 경량 루브릭·가림막 공유 파일(.json)을 저장했습니다.');
+  };
+
+  const handleExportSessionBackupJson = (target: WorksheetSession) => {
+    const json = buildSessionBackupJson(target, { includeImages: false });
+    const filename = `익명세션백업_${sanitizeFilename(target.classLabel)}_${sanitizeFilename(target.examConfig.unitTitle || '분석')}.json`;
+    triggerJsonDownload(json, filename);
+    showToast('익명 분석 세션 백업 파일(.json)을 저장했습니다.');
+  };
+
+  const handleImportJsonFile = async (file: File) => {
+    try {
+      const text = await file.text();
+      const imported = parseImportedJson(text);
+      if (imported.kind === 'rubric-template-v3') {
+        const now = Date.now();
+        setSession((prev) => ({
+          ...prev,
+          id: `session-${now}-${Math.random().toString(36).slice(2, 6)}`,
+          assessmentGroupId: imported.assessmentGroupId ?? prev.assessmentGroupId,
+          step: 1,
+          examConfig: imported.examConfig,
+          globalMaskRects: imported.globalMaskRects,
+          contrastBoost: imported.contrastBoost,
+          images: [],
+          parsedAnswers: [],
+          completedBatchIds: [],
+          verifiedStats: null,
+          remedialPackage: null,
+          retestRound: null,
+          isDemoMode: false,
+        }));
+        showToast('공유받은 루브릭·가림막 템플릿을 불러왔습니다.');
+      } else {
+        await saveSession(imported.session);
+        await refreshSavedSessions();
+        setSession(imported.session);
+        setSelectedClusterId(imported.session.verifiedStats?.clusters[0]?.clusterId ?? '');
+        setDashboardTab('report');
+        showToast(`'${imported.session.classLabel} · ${imported.session.title}' 세션을 복원했습니다.`);
+      }
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'JSON 파일을 불러오지 못했습니다.');
+    }
   };
 
   const handleStartParsingFromStep2 = () => {
@@ -277,6 +392,7 @@ export function App() {
     const result = await worksheetAnalysis.runFullAnalysis({
       apiKey,
       isDemoMode: session.isDemoMode,
+      demoPackId: session.demoPackId ?? 'math-elem5',
       examConfig: session.examConfig,
       verifiedAnswers: session.parsedAnswers,
     });
@@ -336,6 +452,20 @@ export function App() {
     });
   };
 
+  const handleReplaceAllFeedbacks = (nextFeedbacks: StudentFeedbackRow[]) => {
+    setSession((prev) => {
+      if (!prev.remedialPackage) return prev;
+      return {
+        ...prev,
+        remedialPackage: {
+          ...prev.remedialPackage,
+          studentFeedbacks: nextFeedbacks,
+        },
+      };
+    });
+    showToast('전체 학생의 세특 관찰 메모 문체를 일괄 변환했습니다.');
+  };
+
   const handleSaveRetestRound = (round: RetestRoundData) => {
     setSession((prev) => ({
       ...prev,
@@ -349,7 +479,7 @@ export function App() {
     setSession(normalized);
     setSelectedClusterId(normalized.verifiedStats?.clusters[0]?.clusterId ?? '');
     setDashboardTab('report');
-    showToast(`'${normalized.title}' 세션을 불러왔습니다.`);
+    showToast(`'${normalized.classLabel} · ${normalized.title}' 세션을 불러왔습니다.`);
   };
 
   const handleDeleteSession = async (id: string) => {
@@ -383,10 +513,15 @@ export function App() {
         hasApiKey={Boolean(apiKey.trim())}
         isDemoMode={session.isDemoMode}
         sessionCount={savedSessions.length}
+        completedSessionCount={completedSessionCount}
         onOpenApiKeyModal={() => setApiKeyModalOpen(true)}
         onOpenSessionsModal={() => {
           void refreshSavedSessions();
           setSessionsModalOpen(true);
+        }}
+        onOpenMultiClassModal={() => {
+          void refreshSavedSessions();
+          setMultiClassModalOpen(true);
         }}
         onResetNewSession={handleResetNewSession}
       />
@@ -411,10 +546,14 @@ export function App() {
         {session.step === 1 && (
           <ExamSetupStep
             apiKey={apiKey}
+            classLabel={session.classLabel}
             examConfig={session.examConfig}
             images={session.images}
             globalMaskRects={session.globalMaskRects}
             contrastBoost={session.contrastBoost}
+            onChangeClassLabel={(label) =>
+              setSession((prev) => ({ ...prev, classLabel: label }))
+            }
             onChangeExamConfig={(nextConfig) =>
               setSession((prev) => ({ ...prev, examConfig: nextConfig }))
             }
@@ -445,7 +584,7 @@ export function App() {
                 privacyConfirmed: false,
               }));
             }}
-            onLoadDemoClass={handleLoadDemoClass}
+            onLoadSamplePack={handleLoadSamplePack}
             onOpenApiKeyModal={() => setApiKeyModalOpen(true)}
             onNextStep={() => setSession((prev) => ({ ...prev, step: 2 }))}
           />
@@ -498,7 +637,7 @@ export function App() {
 
         {session.step === 4 && session.verifiedStats && session.remedialPackage && (
           <div className="space-y-5">
-            {/* Step 4 Main 4-Tab Navigation */}
+            {/* Step 4 Main 4-Tab Navigation + Clone Next Class */}
             <div className="no-print flex flex-wrap items-center justify-between gap-3 border-b border-[#dfdcd3]">
               <div
                 role="tablist"
@@ -540,13 +679,24 @@ export function App() {
                 })}
               </div>
 
-              <button
-                type="button"
-                onClick={() => setSession((prev) => ({ ...prev, step: 3 }))}
-                className="mb-2 rounded-lg border border-[#c8c3b6] bg-white px-3 py-1.5 text-xs font-semibold text-[#4a5562] hover:bg-[#efede7]"
-              >
-                검수 그리드로 돌아가기
-              </button>
+              <div className="mb-2 flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  data-testid="clone-next-class-btn"
+                  onClick={() => handleCloneForNextClass(session)}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-[#0f5c5c]/40 bg-[#f2f9f8] px-3 py-1.5 text-xs font-bold text-[#0f5c5c] hover:bg-[#e6f2f1]"
+                >
+                  <CopyPlus className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span>같은 기준으로 다음 반 분석</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setSession((prev) => ({ ...prev, step: 3 }))}
+                  className="rounded-lg border border-[#c8c3b6] bg-white px-3 py-1.5 text-xs font-semibold text-[#4a5562] hover:bg-[#efede7]"
+                >
+                  검수 그리드
+                </button>
+              </div>
             </div>
 
             {dashboardTab === 'report' && (
@@ -582,10 +732,13 @@ export function App() {
             {dashboardTab === 'feedback' && (
               <div role="tabpanel" aria-labelledby="dashboard-tab-feedback">
                 <StudentFeedbackTab
+                  apiKey={apiKey}
+                  isDemoMode={session.isDemoMode}
                   examConfig={session.examConfig}
                   parsedAnswers={session.parsedAnswers}
                   feedbacks={session.remedialPackage.studentFeedbacks}
                   onUpdateFeedback={handleUpdateFeedback}
+                  onReplaceAllFeedbacks={handleReplaceAllFeedbacks}
                 />
               </div>
             )}
@@ -595,6 +748,7 @@ export function App() {
                 <RetestComparisonTab
                   apiKey={apiKey}
                   isDemoMode={session.isDemoMode}
+                  demoPackId={session.demoPackId ?? 'math-elem5'}
                   examConfig={session.examConfig}
                   globalMaskRects={session.globalMaskRects}
                   contrastBoost={session.contrastBoost}
@@ -630,11 +784,23 @@ export function App() {
       <SessionHistoryModal
         open={sessionsModalOpen}
         sessions={savedSessions}
-        currentSessionId={session.id}
+        currentSession={session}
         onLoadSession={handleLoadSession}
         onDeleteSession={(id) => void handleDeleteSession(id)}
         onStartNew={handleResetNewSession}
+        onCloneForNextClass={handleCloneForNextClass}
+        onOpenMultiClassCompare={() => setMultiClassModalOpen(true)}
+        onExportRubricJson={handleExportRubricJson}
+        onExportSessionBackupJson={handleExportSessionBackupJson}
+        onImportJsonFile={(file) => void handleImportJsonFile(file)}
         onClose={() => setSessionsModalOpen(false)}
+      />
+
+      <MultiClassCompareModal
+        open={multiClassModalOpen}
+        currentSession={session}
+        savedSessions={savedSessions}
+        onClose={() => setMultiClassModalOpen(false)}
       />
     </div>
   );

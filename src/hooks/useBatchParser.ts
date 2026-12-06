@@ -4,11 +4,12 @@ import type {
   ExamConfig,
   MaskedImageItem,
   ParsedStudentAnswer,
+  SamplePackId,
 } from '../types/worksheet';
 import {
-  getDemoParsedAnswer,
-  getDemoZoomReReadAnswer,
-} from '../services/demo/sampleClassData';
+  getSamplePackParsedAnswer,
+  getSamplePackZoomReRead,
+} from '../services/demo/subjectSamplePacks';
 import {
   parseSingleBatchWithGemini,
   runBatchParseQueue,
@@ -19,6 +20,7 @@ import { zoomReReadStudentAnswer } from '../services/gemini/zoomReReadService';
 export interface UseBatchParserOptions {
   apiKey: string;
   isDemoMode: boolean;
+  demoPackId?: SamplePackId;
   examConfig: ExamConfig;
   images: MaskedImageItem[];
   parsedAnswers: ParsedStudentAnswer[];
@@ -43,6 +45,7 @@ const INITIAL_PROGRESS: BatchQueueProgress = {
 export function useBatchParser({
   apiKey,
   isDemoMode,
+  demoPackId = 'math-elem5',
   examConfig,
   images,
   parsedAnswers,
@@ -75,8 +78,10 @@ export function useBatchParser({
           signal: controller.signal,
           executor: async (batch) => {
             if (isDemoMode || !apiKey.trim()) {
-              await sleep(450);
-              return batch.items.map((item) => getDemoParsedAnswer(item.anonId));
+              await sleep(380);
+              return batch.items.map((item) =>
+                getSamplePackParsedAnswer(demoPackId, item.anonId),
+              );
             }
             return parseSingleBatchWithGemini(apiKey, examConfig, batch);
           },
@@ -101,7 +106,16 @@ export function useBatchParser({
         abortControllerRef.current = null;
       }
     },
-    [apiKey, isDemoMode, examConfig, images, parsedAnswers, completedBatchIds, onCheckpoint],
+    [
+      apiKey,
+      isDemoMode,
+      demoPackId,
+      examConfig,
+      images,
+      parsedAnswers,
+      completedBatchIds,
+      onCheckpoint,
+    ],
   );
 
   const pauseParsing = useCallback(() => {
@@ -117,8 +131,8 @@ export function useBatchParser({
       setReReadingId(anonId);
       try {
         if (isDemoMode || !apiKey.trim()) {
-          await sleep(650);
-          const demoResult = getDemoZoomReReadAnswer(anonId);
+          await sleep(550);
+          const demoResult = getSamplePackZoomReRead(demoPackId, anonId);
           onUpdateAnswer(demoResult.updatedAnswer);
           setReReadNoteById((prev) => ({ ...prev, [anonId]: demoResult.inspectionNote }));
           return;
@@ -131,7 +145,7 @@ export function useBatchParser({
         setReReadingId(null);
       }
     },
-    [apiKey, isDemoMode, examConfig, images, parsedAnswers, onUpdateAnswer],
+    [apiKey, isDemoMode, demoPackId, examConfig, images, parsedAnswers, onUpdateAnswer],
   );
 
   return {

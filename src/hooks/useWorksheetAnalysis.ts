@@ -3,9 +3,10 @@ import type {
   ExamConfig,
   ParsedStudentAnswer,
   RemedialPackage,
+  SamplePackId,
   VerifiedStatsReport,
 } from '../types/worksheet';
-import { buildDemoStage2AndStage3 } from '../services/demo/sampleClassData';
+import { buildSamplePackStage2And3 } from '../services/demo/subjectSamplePacks';
 import {
   runStage2MisconceptionAnalysis,
   runStage3RemedialGeneration,
@@ -22,22 +23,29 @@ export function useWorksheetAnalysis() {
     async (params: {
       apiKey: string;
       isDemoMode: boolean;
+      demoPackId?: SamplePackId;
       examConfig: ExamConfig;
       verifiedAnswers: ParsedStudentAnswer[];
     }): Promise<{
       verifiedStats: VerifiedStatsReport;
       remedialPackage: RemedialPackage;
     } | null> => {
-      const { apiKey, isDemoMode, examConfig, verifiedAnswers } = params;
+      const {
+        apiKey,
+        isDemoMode,
+        demoPackId = 'math-elem5',
+        examConfig,
+        verifiedAnswers,
+      } = params;
       setErrorMessage(null);
       setPhase('clustering');
 
       try {
         if (isDemoMode || !apiKey.trim()) {
-          await sleep(600);
+          await sleep(450);
           setPhase('generating_worksheets');
-          await sleep(600);
-          const demo = buildDemoStage2AndStage3(verifiedAnswers);
+          await sleep(450);
+          const demo = buildSamplePackStage2And3(demoPackId, verifiedAnswers);
           setPhase('done');
           return demo;
         }

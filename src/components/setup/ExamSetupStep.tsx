@@ -1,6 +1,8 @@
 import { useRef, useState, type ChangeEvent, type DragEvent } from 'react';
 import {
   ArrowRight,
+  BookMarked,
+  Camera,
   FileImage,
   Loader2,
   Plus,
@@ -10,12 +12,15 @@ import {
   Wand2,
   X,
 } from 'lucide-react';
+import type { Curriculum2022Standard } from '../../data/curriculum2022Standards';
 import type {
   ExamConfig,
   ExamQuestionItem,
   LabeledMaskRect,
   MaskedImageItem,
+  SamplePackId,
 } from '../../types/worksheet';
+import { SAMPLE_PACKS_META } from '../../services/demo/subjectSamplePacks';
 import { extractExamDraftFromPhoto } from '../../services/gemini/geminiClient';
 import { assignAnonIds } from '../../services/image/anonymizer';
 import {
@@ -24,18 +29,22 @@ import {
   readImageFileToDataUrl,
 } from '../../services/image/imagePrivacyProcessor';
 import { MathText } from '../common/MathText';
+import { CameraScannerModal } from './CameraScannerModal';
+import { StandardSearchModal } from './StandardSearchModal';
 
 interface ExamSetupStepProps {
   apiKey: string;
+  classLabel: string;
   examConfig: ExamConfig;
   images: MaskedImageItem[];
   globalMaskRects: LabeledMaskRect[];
   contrastBoost: number;
+  onChangeClassLabel: (label: string) => void;
   onChangeExamConfig: (next: ExamConfig) => void;
   onAddImages: (newItems: MaskedImageItem[]) => void;
   onRemoveImage: (anonId: string) => void;
   onClearImages: () => void;
-  onLoadDemoClass: () => Promise<void>;
+  onLoadSamplePack: (packId: SamplePackId) => Promise<void>;
   onOpenApiKeyModal: () => void;
   onNextStep: () => void;
 }
@@ -81,15 +90,17 @@ function syncExamConfigWithQuestions(
 
 export function ExamSetupStep({
   apiKey,
+  classLabel,
   examConfig,
   images,
   globalMaskRects,
   contrastBoost,
+  onChangeClassLabel,
   onChangeExamConfig,
   onAddImages,
   onRemoveImage,
   onClearImages,
-  onLoadDemoClass,
+  onLoadSamplePack,
   onOpenApiKeyModal,
   onNextStep,
 }: ExamSetupStepProps) {
@@ -102,7 +113,9 @@ export function ExamSetupStep({
   const [heicConvertedCount, setHeicConvertedCount] = useState(0);
   const [uploadError, setUploadError] = useState<string | null>(null);
   const [extractingDraft, setExtractingDraft] = useState(false);
-  const [loadingDemo, setLoadingDemo] = useState(false);
+  const [loadingPackId, setLoadingPackId] = useState<SamplePackId | null>(null);
+  const [standardModalOpen, setStandardModalOpen] = useState(false);
+  const [cameraModalOpen, setCameraModalOpen] = useState(false);
 
   const questions =
     examConfig.questions && examConfig.questions.length > 0
@@ -120,7 +133,9 @@ export function ExamSetupStep({
   const safeActiveIdx = Math.min(activeQIndex, questions.length - 1);
   const activeQuestion = questions[safeActiveIdx];
 
-  const handleMetaField = <K extends 'subject' | 'grade' | 'unitTitle' | 'achievementStandard' | 'deepAnalysis'>(
+  const handleMetaField = <
+    K extends 'subject' | 'grade' | 'unitTitle' | 'achievementStandard' | 'deepAnalysis',
+  >(
     key: K,
     value: ExamConfig[K],
   ) => {
@@ -178,6 +193,30 @@ export function ExamSetupStep({
     handleQuestionField(
       'keyCriteria',
       activeQuestion.keyCriteria.filter((_, i) => i !== idx),
+    );
+  };
+
+  const handleApplyCurriculumStandard = (std: Curriculum2022Standard) => {
+    const nextQuestions = questions.map((q, idx) =>
+      idx === safeActiveIdx
+        ? {
+            ...q,
+            keyCriteria:
+              std.suggestedCriteria.length > 0 ? [...std.suggestedCriteria] : q.keyCriteria,
+          }
+        : q,
+    );
+    onChangeExamConfig(
+      syncExamConfigWithQuestions(
+        {
+          ...examConfig,
+          subject: std.subject,
+          grade: std.grade,
+          unitTitle: std.unitTitle,
+          achievementStandard: `${std.code} ${std.statement}`,
+        },
+        nextQuestions,
+      ),
     );
   };
 
@@ -338,12 +377,12 @@ export function ExamSetupStep({
     }
   };
 
-  const handleDemoClick = async () => {
-    setLoadingDemo(true);
+  const handleSamplePackClick = async (packId: SamplePackId) => {
+    setLoadingPackId(packId);
     try {
-      await onLoadDemoClass();
+      await onLoadSamplePack(packId);
     } finally {
-      setLoadingDemo(false);
+      setLoadingPackId(null);
     }
   };
 
@@ -354,36 +393,72 @@ export function ExamSetupStep({
 
   return (
     <div className="space-y-6">
-      <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[#cce3e1] bg-[#f2f9f8] px-5 py-4">
-        <div>
-          <h1 className="text-lg font-bold text-[#1c242b]">
-            평가 기준 설정 및 학생 활동지 사진 업로드
-          </h1>
-          <p className="mt-0.5 text-xs text-[#4a5562]">
-            다문항(1~4문항) 서술형 루브릭과 아이폰 HEIC · PDF 자동 변환을 지원합니다. 파일명은 즉시 폐기되고 익명 번호만 부여됩니다.
-          </p>
+      {/* 4-Subject Demo Sample Pack Strip */}
+      <section className="rounded-2xl border border-[#cce3e1] bg-[#f2f9f8] p-4 sm:p-5">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h1 className="text-base font-bold text-[#1c242b] sm:text-lg">
+              평가 기준 설정 및 학생 활동지 업로드
+            </h1>
+            <p className="mt-0.5 text-xs text-[#4a5562]">
+              2022 개정 성취기준 검색·다문항 루브릭·아이폰 HEIC·실물화상기 연속 스캔을 지원합니다. 바로 체험하려면 아래 4대 교과 샘플을 눌러보세요.
+            </p>
+          </div>
+          <span className="inline-flex items-center gap-1 rounded-full bg-white px-2.5 py-1 text-[11px] font-bold text-[#0f5c5c]">
+            <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />
+            4대 교과 샘플 체험 팩
+          </span>
         </div>
-        <button
-          type="button"
-          onClick={handleDemoClick}
-          disabled={loadingDemo}
-          className="inline-flex items-center gap-1.5 rounded-xl border border-[#0f5c5c]/30 bg-white px-3.5 py-2 text-xs font-semibold text-[#0f5c5c] shadow-2xs transition-colors hover:bg-[#e6f2f1] disabled:opacity-60"
-        >
-          {loadingDemo ? (
-            <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
-          ) : (
-            <Sparkles className="h-4 w-4" aria-hidden="true" />
-          )}
-          <span>샘플 학급 체험 (초5 분수 2문항 · 12명)</span>
-        </button>
-      </div>
+
+        <div className="mt-3 grid gap-2 sm:grid-cols-2 lg:grid-cols-4">
+          {SAMPLE_PACKS_META.map((pack) => {
+            const isLoading = loadingPackId === pack.id;
+            return (
+              <button
+                key={pack.id}
+                type="button"
+                data-testid={`sample-pack-${pack.id}`}
+                disabled={loadingPackId !== null}
+                onClick={() => void handleSamplePackClick(pack.id)}
+                className="flex flex-col justify-between rounded-xl border border-[#cce3e1] bg-white p-3 text-left transition-all hover:border-[#0f5c5c] hover:shadow-xs disabled:opacity-60"
+              >
+                <div>
+                  <div className="flex items-center justify-between gap-1">
+                    <span className="rounded bg-[#e6f2f1] px-2 py-0.5 text-[10px] font-bold text-[#0f5c5c]">
+                      {pack.subject} · {pack.grade}
+                    </span>
+                    <span className="font-mono text-[10px] text-[#6c7682]">
+                      {isLoading ? '불러오는 중...' : `${pack.studentCount}명`}
+                    </span>
+                  </div>
+                  <div className="mt-1.5 text-xs font-bold text-[#1c242b]">{pack.title}</div>
+                  <p className="mt-0.5 line-clamp-2 text-[11px] text-[#6c7682]">
+                    {pack.description}
+                  </p>
+                </div>
+                <div className="mt-2 text-[10px] font-semibold text-[#0f5c5c]">{pack.badge}</div>
+              </button>
+            );
+          })}
+        </div>
+      </section>
 
       <div className="grid gap-6 lg:grid-cols-12">
         {/* Left column: Multi-question Exam Rubric Form */}
         <section className="space-y-4 rounded-2xl border border-[#dfdcd3] bg-white p-5 lg:col-span-7">
           <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#efede7] pb-3">
             <h2 className="text-sm font-bold text-[#1c242b]">서술형 문항 및 채점 기준</h2>
-            <div>
+            <div className="flex flex-wrap items-center gap-1.5">
+              <button
+                type="button"
+                data-testid="open-standard-search-btn"
+                onClick={() => setStandardModalOpen(true)}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-[#0f5c5c]/40 bg-[#f2f9f8] px-3 py-1.5 text-xs font-bold text-[#0f5c5c] hover:bg-[#e6f2f1]"
+              >
+                <BookMarked className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>2022 성취기준 검색</span>
+              </button>
+
               <input
                 ref={promptPhotoRef}
                 type="file"
@@ -402,12 +477,25 @@ export function ExamSetupStep({
                 ) : (
                   <Wand2 className="h-3.5 w-3.5 text-[#0f5c5c]" aria-hidden="true" />
                 )}
-                <span>문제지 사진 1장으로 초안 채우기</span>
+                <span>문제지 사진 초안 추출</span>
               </button>
             </div>
           </div>
 
-          <div className="grid gap-3 sm:grid-cols-3">
+          <div className="grid gap-3 sm:grid-cols-4">
+            <div>
+              <label htmlFor="exam-class-label" className="mb-1 block text-xs font-semibold text-[#4a5562]">
+                학급명
+              </label>
+              <input
+                id="exam-class-label"
+                value={classLabel}
+                onChange={(e) => onChangeClassLabel(e.target.value)}
+                placeholder="예: 5-1반"
+                className="w-full rounded-lg border border-[#c8c3b6] px-3 py-2 text-sm font-semibold text-[#1c242b] focus:border-[#0f5c5c] focus:outline-none"
+              />
+            </div>
+
             <div>
               <label htmlFor="exam-subject" className="mb-1 block text-xs font-semibold text-[#4a5562]">
                 교과
@@ -454,7 +542,7 @@ export function ExamSetupStep({
                 id="exam-unit"
                 value={examConfig.unitTitle}
                 onChange={(e) => handleMetaField('unitTitle', e.target.value)}
-                placeholder="예: 5. 분수의 덧셈과 뺄셈"
+                placeholder="예: 5. 분수의 덧셈"
                 className="w-full rounded-lg border border-[#c8c3b6] px-3 py-2 text-sm text-[#1c242b] focus:border-[#0f5c5c] focus:outline-none"
               />
             </div>
@@ -462,7 +550,7 @@ export function ExamSetupStep({
 
           <div>
             <label htmlFor="exam-standard" className="mb-1 block text-xs font-semibold text-[#4a5562]">
-              성취기준 (선택)
+              성취기준 (선택 · 2022 개정 검색 가능)
             </label>
             <input
               id="exam-standard"
@@ -474,7 +562,7 @@ export function ExamSetupStep({
           </div>
 
           {/* Multi-Question Switcher Bar */}
-          <div className="rounded-xl border border-[#dfdcd3] bg-[#faf9f6] p-3.5 space-y-3">
+          <div className="space-y-3 rounded-xl border border-[#dfdcd3] bg-[#faf9f6] p-3.5">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex flex-wrap items-center gap-1.5">
                 {questions.map((q, idx) => {
@@ -625,25 +713,36 @@ export function ExamSetupStep({
           </label>
         </section>
 
-        {/* Right column: Multi-image upload zone */}
+        {/* Right column: Multi-image upload + Document Camera Scanner */}
         <section className="flex flex-col rounded-2xl border border-[#dfdcd3] bg-white p-5 lg:col-span-5">
-          <div className="mb-3 flex items-center justify-between border-b border-[#efede7] pb-3">
+          <div className="mb-3 flex flex-wrap items-center justify-between gap-2 border-b border-[#efede7] pb-3">
             <div>
-              <h2 className="text-sm font-bold text-[#1c242b]">학생 활동지 다건 업로드</h2>
+              <h2 className="text-sm font-bold text-[#1c242b]">학생 활동지 업로드 · 연속 스캔</h2>
               <p className="text-[11px] text-[#6c7682]">
-                JPG · PNG · WebP · 아이폰 HEIC 자동 변환 · 다중 페이지 PDF 지원
+                JPG · PNG · WebP · 아이폰 HEIC · PDF · 실물화상기 스캔
               </p>
             </div>
-            {images.length > 0 && (
+            <div className="flex items-center gap-1.5">
               <button
                 type="button"
-                onClick={onClearImages}
-                className="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-xs font-semibold text-[#be123c] hover:bg-[#ffe4e6]"
+                data-testid="open-camera-scanner-btn"
+                onClick={() => setCameraModalOpen(true)}
+                className="inline-flex items-center gap-1 rounded-lg border border-[#0f5c5c]/40 bg-[#f2f9f8] px-2.5 py-1.5 text-xs font-bold text-[#0f5c5c] hover:bg-[#e6f2f1]"
               >
-                <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
-                <span>전체 비우기</span>
+                <Camera className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>실물화상기 스캔</span>
               </button>
-            )}
+              {images.length > 0 && (
+                <button
+                  type="button"
+                  onClick={onClearImages}
+                  className="inline-flex items-center gap-1 rounded-lg px-2 py-1.5 text-xs font-semibold text-[#be123c] hover:bg-[#ffe4e6]"
+                >
+                  <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span>비우기</span>
+                </button>
+              )}
+            </div>
           </div>
 
           <input
@@ -694,7 +793,7 @@ export function ExamSetupStep({
                   클릭하거나 활동지 사진들을 여기에 끌어다 놓으세요
                 </p>
                 <p className="mt-1 text-xs text-[#6c7682]">
-                  아이폰 HEIC 사진도 별도 변환 없이 바로 올릴 수 있습니다.
+                  아이폰 HEIC 사진과 PDF도 바로 올리거나 상단 [실물화상기 스캔]으로 촬영하세요.
                 </p>
               </>
             )}
@@ -734,8 +833,8 @@ export function ExamSetupStep({
               <div className="flex flex-col items-center justify-center rounded-xl border border-[#efede7] bg-[#faf9f6] py-10 text-center">
                 <FileImage className="mb-1.5 h-6 w-6 text-[#94a3b8]" aria-hidden="true" />
                 <p className="text-xs text-[#6c7682]">
-                  아직 업로드된 활동지가 없습니다. 사진이 없다면 상단{' '}
-                  <strong className="text-[#0f5c5c]">샘플 학급 체험</strong>을 눌러보세요.
+                  아직 업로드된 활동지가 없습니다. 상단{' '}
+                  <strong className="text-[#0f5c5c]">4대 교과 샘플 체험 팩</strong>으로 바로 체험해 보세요.
                 </p>
               </div>
             ) : (
@@ -787,6 +886,21 @@ export function ExamSetupStep({
           </div>
         </section>
       </div>
+
+      <StandardSearchModal
+        open={standardModalOpen}
+        onSelectStandard={handleApplyCurriculumStandard}
+        onClose={() => setStandardModalOpen(false)}
+      />
+
+      <CameraScannerModal
+        open={cameraModalOpen}
+        startOrderIndex={images.length + 1}
+        globalMaskRects={globalMaskRects}
+        contrastBoost={contrastBoost}
+        onCommitCapturedSheets={onAddImages}
+        onClose={() => setCameraModalOpen(false)}
+      />
     </div>
   );
 }

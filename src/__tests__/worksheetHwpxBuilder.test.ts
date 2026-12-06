@@ -9,6 +9,7 @@ import {
 import {
   buildAllWorksheetsZip,
   buildEnrichmentWorksheetHwpx,
+  buildFeedbackCardsHwpx,
   buildStudentWorksheetHwpx,
   buildTeacherReportHwpx,
   type VisualAidPngConverter,
@@ -143,7 +144,19 @@ describe('worksheetHwpxBuilder (v2 with embedded PNG visualAid & enrichment)', (
 
     const bundleZip = await JSZip.loadAsync(bundle.bytes);
     const hwpxFiles = Object.keys(bundleZip.files).filter((f) => f.endsWith('.hwpx'));
-    // 3 remedial + 1 enrichment + 1 teacher report = 5 .hwpx files
-    expect(hwpxFiles.length).toBe(remedialPackage.worksheets.length + 2);
+    // 3 remedial + 1 enrichment + 1 teacher report + 1 feedback cards = 6 .hwpx files
+    expect(hwpxFiles.length).toBe(remedialPackage.worksheets.length + 3);
+
+    // Verify standalone feedback cards .hwpx
+    const cards = await buildFeedbackCardsHwpx(
+      DEMO_EXAM_CONFIG,
+      remedialPackage.studentFeedbacks,
+      { cardsPerPage: 6 },
+    );
+    assertFirstZipEntryIsStoredMimetype(cards.bytes);
+    const cardsZip = await JSZip.loadAsync(cards.bytes);
+    const cardsSection = (await cardsZip.file('Contents/section0.xml')?.async('string')) ?? '';
+    assertValidXml(cardsSection, 'feedback cards section0.xml');
+    expect(cardsSection).toContain('개별 피드백 카드');
   });
 });
