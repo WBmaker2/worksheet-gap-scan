@@ -1,6 +1,6 @@
 import {
-  batchParseResultJsonSchema,
   batchParseResultSchema,
+  buildBatchParseResultJsonSchema,
 } from '../../schemas/analysisSchemas';
 import type {
   BatchQueueProgress,
@@ -78,28 +78,57 @@ export async function parseSingleBatchWithGemini(
   examConfig: ExamConfig,
   batch: ImageBatch,
 ): Promise<ParsedStudentAnswer[]> {
-  const criteriaText =
-    examConfig.keyCriteria.length > 0
-      ? examConfig.keyCriteria.map((c, i) => `${i + 1}. ${c}`).join('\n')
-      : '모범답안의 핵심 개념 및 풀이 과정 포함 여부';
+  const questions =
+    examConfig.questions && examConfig.questions.length > 0
+      ? examConfig.questions
+      : [
+          {
+            questionId: 'Q1',
+            label: '문항 1',
+            questionText: examConfig.questionText,
+            modelAnswer: examConfig.modelAnswer,
+            keyCriteria: examConfig.keyCriteria,
+          },
+        ];
 
+  const isMultiQuestion = questions.length > 1;
   const anonIdsList = batch.items.map((b) => b.anonId).join(', ');
+
+  const rubricSection = isMultiQuestion
+    ? questions
+        .map(
+          (q) => `[${q.questionId} · ${q.label}]
+- 문항: ${q.questionText}
+- 모범답안: ${q.modelAnswer}
+- 핵심 평가요소: ${q.keyCriteria.join(' / ') || '핵심 원리 및 풀이 과정'}`,
+        )
+        .join('\n\n')
+    : `서술형 문항: ${questions[0].questionText}
+모범답안: ${questions[0].modelAnswer}
+핵심 평가요소:
+${
+  questions[0].keyCriteria.length > 0
+    ? questions[0].keyCriteria.map((c, i) => `${i + 1}. ${c}`).join('\n')
+    : '모범답안의 핵심 개념 및 풀이 과정 포함 여부'
+}`;
 
   const promptText = `교과/학년: ${examConfig.subject || '미지정'} (${examConfig.grade || '미지정'})
 단원: ${examConfig.unitTitle || '미지정'}
 성취기준: ${examConfig.achievementStandard || '미지정'}
-서술형 문항: ${examConfig.questionText}
-모범답안: ${examConfig.modelAnswer}
-핵심 평가요소:
-${criteriaText}
+
+${rubricSection}
 
 아래 ${batch.items.length}장의 익명 학생 서술형 활동지(${anonIdsList})를 순서대로 판독해 JSON으로 반환해 주세요.
 규칙:
 1. 각 학생의 anonId를 정확히 "[${anonIdsList}]"와 일치시켜 빠짐없이 반환하세요.
 2. 수식·분수·제곱근·화학식은 LaTeX($...$) 표기로 전사하고, 핵심 수식은 latexFormulas 배열에도 담아주세요.
 3. 학생이 그린 그림·수직선·도식·그래프가 있으면 diagramSummary에 객관적으로 묘사하세요.
-4. 글씨가 흐리거나 작거나 기울어져 판독이 불확실하면 절대 추측하지 말고 legibilityConfidence를 "LOW_CHECK_NEEDED"로 표시하고, 읽히는 부분만 기록하세요.
-5. 답안이 비어 있으면 scoreBand를 "BLANK"로 표시하세요.`;
+4. 글씨가 흐리거나 작거나 기울어져 판독이 불확실하면 절대 추측하지 말고 legibilityConfidence를 "LOW_CHECK_NEEDED"로 표시하세요.
+5. 답안이 비어 있으면 scoreBand를 "BLANK"로 표시하세요.${
+    isMultiQuestion
+      ? `\n6. 다문항 활동지입니다. 각 학생마다 모든 문항(${questions.map((q) => q.questionId).join(', ')})의 개별 결과를 questionResults 배열에 담아 반환하고, 상위 transcribedText와 scoreBand에는 전체 종합 요약을 기록하세요.`
+      : ''
+  }`;
 
   const input = [
     { type: 'text' as const, text: promptText },
@@ -118,13 +147,12 @@ ${criteriaText}
     input,
     systemInstruction:
       '당신은 한국 초·중·고등학교 서술형 평가 손글씨 및 수식·도식 판독 전문가입니다. 학생의 오답을 임의로 교정하지 말고 학생이 실제로 쓴 표현과 오류를 있는 그대로 정확히 전사하세요.',
-    jsonSchema: batchParseResultJsonSchema,
+    jsonSchema: buildBatchParseResultJsonSchema(isMultiQuestion),
     zodSchema: batchParseResultSchema,
     thinkingLevel: 'minimal',
-    maxRetries: 0, // Batch queue manages 429 backoff + sequential fallback cleanly
+    maxRetries: 0,
   });
 
-  // Ensure every image in the batch has a corresponding entry in order
   const byId = new Map(parsed.answers.map((a) => [a.anonId.trim(), a]));
   return batch.items.map((item) => {
     const found = byId.get(item.anonId);

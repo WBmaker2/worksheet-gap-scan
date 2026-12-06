@@ -1,7 +1,9 @@
 import type {
+  ExamQuestionItem,
   MisconceptionAnalysisRaw,
   MisconceptionCluster,
   ParsedStudentAnswer,
+  QuestionStatsSummary,
   ScoreBand,
   VerifiedStatsReport,
 } from '../../types/worksheet';
@@ -10,14 +12,58 @@ export function roundToOneDecimal(value: number): number {
   return Math.round(value * 10) / 10;
 }
 
+export function computeQuestionSummaries(
+  verifiedAnswers: ParsedStudentAnswer[],
+  clusters: MisconceptionCluster[],
+  questions?: ExamQuestionItem[],
+): QuestionStatsSummary[] | undefined {
+  if (!questions || questions.length <= 1) return undefined;
+
+  const totalStudents = verifiedAnswers.length;
+  return questions.map((q) => {
+    const counts: Record<ScoreBand, number> = {
+      CORRECT: 0,
+      PARTIAL: 0,
+      INCORRECT: 0,
+      BLANK: 0,
+    };
+
+    for (const ans of verifiedAnswers) {
+      const qr = ans.questionResults?.find((r) => r.questionId === q.questionId);
+      const band = qr?.scoreBand ?? ans.scoreBand;
+      counts[band] += 1;
+    }
+
+    const qClusters = clusters
+      .filter((c) => c.questionId === q.questionId)
+      .sort((a, b) => b.count - a.count);
+    const topCluster = qClusters[0] ?? null;
+
+    return {
+      questionId: q.questionId,
+      label: q.label,
+      scoreBandCounts: counts,
+      correctRate:
+        totalStudents > 0 ? roundToOneDecimal((counts.CORRECT / totalStudents) * 100) : 0,
+      errorRate:
+        totalStudents > 0
+          ? roundToOneDecimal(((counts.INCORRECT + counts.PARTIAL) / totalStudents) * 100)
+          : 0,
+      topClusterTitle: topCluster?.title ?? null,
+      topClusterCount: topCluster?.count ?? 0,
+    };
+  });
+}
+
 /**
  * Deterministic TypeScript double-checker for Stage 2 misconception statistics.
  * Guarantees zero duplicate assignments, catches missing/unknown student IDs,
- * and recalculates exact counts and 1-decimal percentages.
+ * recalculates exact counts and 1-decimal percentages, and aggregates multi-question heatmaps.
  */
 export function verifyAndRecomputeStats(
   verifiedAnswers: ParsedStudentAnswer[],
   rawAnalysis: MisconceptionAnalysisRaw,
+  questions?: ExamQuestionItem[],
 ): VerifiedStatsReport {
   const totalStudents = verifiedAnswers.length;
   const validStudentIds = new Set(verifiedAnswers.map((a) => a.anonId));
@@ -128,7 +174,6 @@ export function verifyAndRecomputeStats(
     });
   }
 
-  // Drop empty clusters only if there are non-empty ones, sort descending by count, and assign sequential ranks
   const nonEmpty = cleanedClusters.filter((c) => c.count > 0);
   const finalList = (nonEmpty.length > 0 ? nonEmpty : cleanedClusters)
     .sort((a, b) => b.count - a.count)
@@ -136,6 +181,12 @@ export function verifyAndRecomputeStats(
       ...cluster,
       rank: idx + 1,
     }));
+
+  const questionSummaries = computeQuestionSummaries(
+    verifiedAnswers,
+    finalList,
+    questions,
+  );
 
   return {
     totalStudents,
@@ -150,5 +201,6 @@ export function verifyAndRecomputeStats(
     unknownStudentIds: Array.from(unknownStudentIds),
     correctStudentIds,
     blankStudentIds,
+    questionSummaries,
   };
 }

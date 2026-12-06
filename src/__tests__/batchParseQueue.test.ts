@@ -15,7 +15,7 @@ function makeMockSheets(count: number): MaskedImageItem[] {
       sourceDataUrl: 'data:image/jpeg;base64,AAAA',
       width: 1200,
       height: 900,
-      customMaskRect: null,
+      customMaskRects: null,
       rotationDeg: 0,
       maskedDataUrl: 'data:image/jpeg;base64,AAAA',
       maskedBase64Jpeg: 'AAAA',

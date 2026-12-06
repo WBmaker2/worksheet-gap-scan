@@ -8,29 +8,37 @@ import {
   ArrowLeft,
   CheckCircle2,
   Contrast,
+  Layers,
   Loader2,
   RotateCw,
   ShieldAlert,
   ShieldCheck,
   SlidersHorizontal,
+  X,
   Zap,
 } from 'lucide-react';
-import type { MaskedImageItem, MaskPresetId, MaskRect } from '../../types/worksheet';
+import type {
+  LabeledMaskRect,
+  MaskedImageItem,
+  MaskRect,
+  MultiMaskPresetId,
+} from '../../types/worksheet';
 import {
   clampNormalizedRect,
-  MASK_PRESETS,
+  createMaskId,
+  MULTI_MASK_PRESETS,
   processMaskedSheet,
   reprocessAllSheets,
 } from '../../services/image/imagePrivacyProcessor';
 
 interface PrivacyMaskingStepProps {
   images: MaskedImageItem[];
-  globalMaskRect: MaskRect;
+  globalMaskRects: LabeledMaskRect[];
   contrastBoost: number;
   privacyConfirmed: boolean;
   hasApiKey: boolean;
   isDemoMode: boolean;
-  onUpdateGlobalMask: (rect: MaskRect) => void;
+  onUpdateGlobalMasks: (rects: LabeledMaskRect[]) => void;
   onUpdateContrastBoost: (boost: number) => void;
   onUpdateImages: (next: MaskedImageItem[]) => void;
   onTogglePrivacyConfirmed: (confirmed: boolean) => void;
@@ -41,12 +49,12 @@ interface PrivacyMaskingStepProps {
 
 export function PrivacyMaskingStep({
   images,
-  globalMaskRect,
+  globalMaskRects,
   contrastBoost,
   privacyConfirmed,
   hasApiKey,
   isDemoMode,
-  onUpdateGlobalMask,
+  onUpdateGlobalMasks,
   onUpdateContrastBoost,
   onUpdateImages,
   onTogglePrivacyConfirmed,
@@ -56,6 +64,7 @@ export function PrivacyMaskingStep({
 }: PrivacyMaskingStepProps) {
   const [selectedAnonId, setSelectedAnonId] = useState<string>(images[0]?.anonId ?? '');
   const [editScope, setEditScope] = useState<'global' | 'single'>('global');
+  const [dragMode, setDragMode] = useState<'add' | 'replace'>('add');
   const [processing, setProcessing] = useState(false);
   const [dragStart, setDragStart] = useState<{ x: number; y: number } | null>(null);
   const [draftRect, setDraftRect] = useState<MaskRect | null>(null);
@@ -68,31 +77,35 @@ export function PrivacyMaskingStep({
   }, [images, selectedAnonId]);
 
   const selectedSheet = images.find((img) => img.anonId === selectedAnonId) ?? images[0];
-  const activeRect =
-    draftRect ??
-    (editScope === 'single' && selectedSheet?.customMaskRect
-      ? selectedSheet.customMaskRect
-      : selectedSheet?.customMaskRect ?? globalMaskRect);
+  const activeRects: LabeledMaskRect[] =
+    selectedSheet?.customMaskRects ?? globalMaskRects;
 
-  const applyMaskUpdate = async (nextRect: MaskRect, scope: 'global' | 'single') => {
-    const clamped = clampNormalizedRect(nextRect);
+  const commitMasks = async (nextRects: LabeledMaskRect[], scope: 'global' | 'single') => {
+    const sanitized = nextRects
+      .map((r, i) => ({
+        ...clampNormalizedRect(r),
+        id: r.id || createMaskId(),
+        label: r.label || `가림막 ${i + 1}`,
+      }))
+      .filter((r) => r.nw >= 0.01 && r.nh >= 0.01);
+
     setProcessing(true);
     try {
       if (scope === 'global') {
-        onUpdateGlobalMask(clamped);
-        const updated = await reprocessAllSheets(images, clamped, contrastBoost);
+        onUpdateGlobalMasks(sanitized);
+        const updated = await reprocessAllSheets(images, sanitized, contrastBoost);
         onUpdateImages(updated);
       } else if (selectedSheet) {
         const processed = await processMaskedSheet({
           sourceDataUrl: selectedSheet.sourceDataUrl,
-          maskRect: clamped,
+          maskRects: sanitized,
           rotationDeg: selectedSheet.rotationDeg,
           contrastBoost,
         });
         onUpdateImages(
           images.map((item) =>
             item.anonId === selectedSheet.anonId
-              ? { ...item, customMaskRect: clamped, ...processed }
+              ? { ...item, customMaskRects: sanitized, ...processed }
               : item,
           ),
         );
@@ -103,9 +116,21 @@ export function PrivacyMaskingStep({
     }
   };
 
-  const handlePresetClick = async (presetId: MaskPresetId) => {
-    const presetRect = MASK_PRESETS[presetId].rect;
-    await applyMaskUpdate(presetRect, editScope);
+  const handlePresetClick = async (presetId: MultiMaskPresetId) => {
+    const presetRects = MULTI_MASK_PRESETS[presetId].rects.map((r) => ({
+      ...r,
+      id: createMaskId(),
+    }));
+    await commitMasks(presetRects, editScope);
+  };
+
+  const handleDeleteMaskBox = async (maskId: string) => {
+    const base =
+      editScope === 'single'
+        ? selectedSheet?.customMaskRects ?? globalMaskRects
+        : globalMaskRects;
+    const remaining = base.filter((m) => m.id !== maskId);
+    await commitMasks(remaining, editScope);
   };
 
   const handleResetSingleOverride = async () => {
@@ -114,14 +139,14 @@ export function PrivacyMaskingStep({
     try {
       const processed = await processMaskedSheet({
         sourceDataUrl: selectedSheet.sourceDataUrl,
-        maskRect: globalMaskRect,
+        maskRects: globalMaskRects,
         rotationDeg: selectedSheet.rotationDeg,
         contrastBoost,
       });
       onUpdateImages(
         images.map((item) =>
           item.anonId === selectedSheet.anonId
-            ? { ...item, customMaskRect: null, ...processed }
+            ? { ...item, customMaskRects: null, ...processed }
             : item,
         ),
       );
@@ -135,10 +160,10 @@ export function PrivacyMaskingStep({
     const nextRot = ((selectedSheet.rotationDeg + 90) % 360) as 0 | 90 | 180 | 270;
     setProcessing(true);
     try {
-      const effectiveMask = selectedSheet.customMaskRect ?? globalMaskRect;
+      const effectiveMasks = selectedSheet.customMaskRects ?? globalMaskRects;
       const processed = await processMaskedSheet({
         sourceDataUrl: selectedSheet.sourceDataUrl,
-        maskRect: effectiveMask,
+        maskRects: effectiveMasks,
         rotationDeg: nextRot,
         contrastBoost,
       });
@@ -159,7 +184,7 @@ export function PrivacyMaskingStep({
     onUpdateContrastBoost(nextBoost);
     setProcessing(true);
     try {
-      const updated = await reprocessAllSheets(images, globalMaskRect, nextBoost);
+      const updated = await reprocessAllSheets(images, globalMaskRects, nextBoost);
       onUpdateImages(updated);
     } finally {
       setProcessing(false);
@@ -202,7 +227,17 @@ export function PrivacyMaskingStep({
     setDragStart(null);
     setDraftRect(null);
     if (finalRect.nw >= 0.02 && finalRect.nh >= 0.02) {
-      await applyMaskUpdate(finalRect, editScope);
+      const currentList =
+        editScope === 'single'
+          ? selectedSheet?.customMaskRects ?? globalMaskRects
+          : globalMaskRects;
+      const newBox: LabeledMaskRect = {
+        ...clampNormalizedRect(finalRect),
+        id: createMaskId(),
+        label: `가림막 ${dragMode === 'add' ? currentList.length + 1 : 1}`,
+      };
+      const nextList = dragMode === 'add' ? [...currentList, newBox] : [newBox];
+      await commitMasks(nextList, editScope);
     }
   };
 
@@ -215,10 +250,10 @@ export function PrivacyMaskingStep({
       <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[#dfdcd3] bg-white px-5 py-4">
         <div>
           <h1 className="text-lg font-bold text-[#1c242b]">
-            로컬 이름칸 일괄 가림막 & 연필 화질 보정 스튜디오
+            로컬 다중 이름칸 가림막 & 연필 화질 보정 스튜디오
           </h1>
           <p className="mt-0.5 text-xs text-[#4a5562]">
-            좌측 사진 위에서 마우스로 이름·학번 영역을 드래그하거나 프리셋을 선택하면, 서로 다른 해상도의 전체 {images.length}장에 검은색 가림막이 픽셀 단위로 영구 합성됩니다.
+            이름칸·학번·하단 서명 등 2곳 이상을 여러 개의 검은 가림막으로 동시에 덮어 전체 {images.length}장에 픽셀 단위로 영구 합성합니다.
           </p>
         </div>
         <div className="flex items-center gap-3 text-xs text-[#4a5562] tabular-nums">
@@ -229,16 +264,16 @@ export function PrivacyMaskingStep({
       </div>
 
       <div className="grid gap-6 lg:grid-cols-12">
-        {/* Left: Interactive Canvas Masking Studio */}
+        {/* Left: Interactive Multi-Mask Canvas Studio */}
         <section className="space-y-4 rounded-2xl border border-[#dfdcd3] bg-white p-5 lg:col-span-7">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-2">
               <span className="rounded-md bg-[#1c242b] px-2 py-0.5 font-mono text-xs font-semibold text-white">
                 {selectedSheet?.anonId ?? '학생 01'}
               </span>
-              {selectedSheet?.customMaskRect && (
+              {selectedSheet?.customMaskRects && (
                 <span className="rounded-full bg-[#fef3c7] px-2 py-0.5 text-[11px] font-semibold text-[#92400e]">
-                  개별 위치 적용됨
+                  개별 가림막 적용됨
                 </span>
               )}
               {processing && (
@@ -260,7 +295,7 @@ export function PrivacyMaskingStep({
                       : 'text-[#6c7682] hover:text-[#1c242b]'
                   }`}
                 >
-                  전체 공통 가림막
+                  전체 공통
                 </button>
                 <button
                   type="button"
@@ -271,7 +306,28 @@ export function PrivacyMaskingStep({
                       : 'text-[#6c7682] hover:text-[#1c242b]'
                   }`}
                 >
-                  이 사진만 개별 보정
+                  이 사진만
+                </button>
+              </div>
+
+              <div className="inline-flex rounded-lg border border-[#dfdcd3] bg-[#f7f6f2] p-0.5 text-xs">
+                <button
+                  type="button"
+                  onClick={() => setDragMode('add')}
+                  className={`rounded-md px-2 py-1 font-semibold ${
+                    dragMode === 'add' ? 'bg-white text-[#0f5c5c] shadow-2xs' : 'text-[#6c7682]'
+                  }`}
+                >
+                  영역 추가
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setDragMode('replace')}
+                  className={`rounded-md px-2 py-1 font-semibold ${
+                    dragMode === 'replace' ? 'bg-white text-[#0f5c5c] shadow-2xs' : 'text-[#6c7682]'
+                  }`}
+                >
+                  단일 교체
                 </button>
               </div>
 
@@ -282,7 +338,7 @@ export function PrivacyMaskingStep({
                 className="inline-flex items-center gap-1 rounded-lg border border-[#c8c3b6] bg-white px-2.5 py-1.5 text-xs font-semibold text-[#1c242b] hover:bg-[#efede7] disabled:opacity-50"
               >
                 <RotateCw className="h-3.5 w-3.5" aria-hidden="true" />
-                <span>90° 회전</span>
+                <span>90°</span>
               </button>
             </div>
           </div>
@@ -293,18 +349,19 @@ export function PrivacyMaskingStep({
               <SlidersHorizontal className="h-3.5 w-3.5" aria-hidden="true" />
               빠른 프리셋:
             </span>
-            {(Object.keys(MASK_PRESETS) as MaskPresetId[]).map((presetId) => (
+            {(Object.keys(MULTI_MASK_PRESETS) as MultiMaskPresetId[]).map((presetId) => (
               <button
                 key={presetId}
                 type="button"
+                data-testid={`mask-preset-${presetId}`}
                 disabled={processing}
                 onClick={() => handlePresetClick(presetId)}
                 className="rounded-lg border border-[#c8c3b6] bg-[#f7f6f2] px-2.5 py-1 text-xs font-semibold text-[#1c242b] transition-colors hover:border-[#0f5c5c] hover:bg-[#e6f2f1] hover:text-[#0f5c5c] disabled:opacity-50"
               >
-                {MASK_PRESETS[presetId].label}
+                {MULTI_MASK_PRESETS[presetId].label}
               </button>
             ))}
-            {selectedSheet?.customMaskRect && (
+            {selectedSheet?.customMaskRects && (
               <button
                 type="button"
                 onClick={handleResetSingleOverride}
@@ -312,6 +369,37 @@ export function PrivacyMaskingStep({
               >
                 공통 위치로 복원
               </button>
+            )}
+          </div>
+
+          {/* Active Multi-Mask Chips */}
+          <div className="flex flex-wrap items-center gap-1.5 rounded-xl border border-[#efede7] bg-[#faf9f6] px-3 py-2 text-xs">
+            <span className="inline-flex items-center gap-1 font-semibold text-[#4a5562]">
+              <Layers className="h-3.5 w-3.5 text-[#0f5c5c]" aria-hidden="true" />
+              적용 중인 가림막 ({activeRects.length}개):
+            </span>
+            {activeRects.length === 0 ? (
+              <span className="text-[#9f1239]">가림막 없음 — 위 프리셋을 누르거나 사진 위를 드래그하세요.</span>
+            ) : (
+              activeRects.map((box, idx) => (
+                <span
+                  key={box.id}
+                  data-testid={`active-mask-chip-${idx}`}
+                  className="inline-flex items-center gap-1.5 rounded-full border border-[#0f5c5c]/30 bg-white px-2.5 py-0.5 text-[11px] font-semibold text-[#1c242b]"
+                >
+                  <span>
+                    {box.label || `가림막 ${idx + 1}`} ({Math.round(box.nw * 100)}×{Math.round(box.nh * 100)}%)
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => void handleDeleteMaskBox(box.id)}
+                    aria-label={`${box.label || `가림막 ${idx + 1}`} 삭제`}
+                    className="rounded-full p-0.5 text-[#6c7682] hover:bg-[#ffe4e6] hover:text-[#be123c]"
+                  >
+                    <X className="h-3 w-3" aria-hidden="true" />
+                  </button>
+                </span>
+              ))
             )}
           </div>
 
@@ -331,28 +419,40 @@ export function PrivacyMaskingStep({
                   draggable={false}
                   className="block max-h-[430px] max-w-full object-contain"
                 />
-                {activeRect && activeRect.nw > 0 && activeRect.nh > 0 && (
+                {activeRects.map((box, idx) => (
                   <div
+                    key={box.id}
                     style={{
-                      left: `${activeRect.nx * 100}%`,
-                      top: `${activeRect.ny * 100}%`,
-                      width: `${activeRect.nw * 100}%`,
-                      height: `${activeRect.nh * 100}%`,
+                      left: `${box.nx * 100}%`,
+                      top: `${box.ny * 100}%`,
+                      width: `${box.nw * 100}%`,
+                      height: `${box.nh * 100}%`,
                     }}
-                    className={`pointer-events-none absolute border-2 ${
-                      draftRect
-                        ? 'border-dashed border-[#38bdf8] bg-black/75'
-                        : 'border-[#14b8a6] bg-black/95'
-                    }`}
+                    className="pointer-events-none absolute border-2 border-[#14b8a6] bg-black/95"
                   >
-                    <span className="absolute -bottom-5 left-0 whitespace-nowrap rounded bg-[#0f5c5c] px-1.5 py-0.5 font-mono text-[10px] font-semibold text-white">
-                      이름 가림막 ({Math.round(activeRect.nw * 100)}%×{Math.round(activeRect.nh * 100)}%)
+                    <span
+                      className={`absolute left-0 whitespace-nowrap rounded bg-[#0f5c5c] px-1.5 py-0.5 font-mono text-[10px] font-semibold text-white ${
+                        box.ny + box.nh > 0.82 ? '-top-5' : '-bottom-5'
+                      }`}
+                    >
+                      {box.label || `#${idx + 1}`} ({Math.round(box.nw * 100)}%×{Math.round(box.nh * 100)}%)
                     </span>
                   </div>
+                ))}
+                {draftRect && draftRect.nw > 0 && draftRect.nh > 0 && (
+                  <div
+                    style={{
+                      left: `${draftRect.nx * 100}%`,
+                      top: `${draftRect.ny * 100}%`,
+                      width: `${draftRect.nw * 100}%`,
+                      height: `${draftRect.nh * 100}%`,
+                    }}
+                    className="pointer-events-none absolute border-2 border-dashed border-[#38bdf8] bg-black/70"
+                  />
                 )}
               </div>
               <p className="mt-2 text-center text-[11px] text-[#cbd5e1]">
-                사진 위를 드래그하여 이름·학번 영역을 지정하세요. 검은 박스는 전송용 JPEG 픽셀에 영구 덮어쓰기 됩니다.
+                사진 위를 드래그하면 새 가림막이 추가됩니다. 모든 검은 박스는 전송용 JPEG 픽셀에 영구 덮어쓰기 됩니다.
               </p>
             </div>
           )}
@@ -402,9 +502,10 @@ export function PrivacyMaskingStep({
             <ShieldCheck className="h-5 w-5 text-[#047857]" aria-hidden="true" />
           </div>
 
-          <div className="grid max-h-[480px] flex-1 grid-cols-2 gap-2.5 overflow-y-auto pr-1 sm:grid-cols-3">
+          <div className="grid max-h-[520px] flex-1 grid-cols-2 gap-2.5 overflow-y-auto pr-1 sm:grid-cols-3">
             {images.map((item) => {
               const isSelected = item.anonId === selectedSheet?.anonId;
+              const boxCount = (item.customMaskRects ?? globalMaskRects).length;
               return (
                 <button
                   key={item.anonId}
@@ -422,9 +523,10 @@ export function PrivacyMaskingStep({
                       alt={`${item.anonId} 마스킹 적용 결과`}
                       className="aspect-[4/3] w-full object-cover"
                     />
-                    {(item.customMaskRect || item.rotationDeg !== 0) && (
+                    {(item.customMaskRects || item.rotationDeg !== 0 || boxCount > 1) && (
                       <span className="absolute top-1.5 left-1.5 rounded bg-[#1c242b]/80 px-1.5 py-0.5 text-[10px] font-semibold text-white">
-                        {item.customMaskRect ? '개별' : ''}
+                        {boxCount > 1 ? `${boxCount}개` : ''}
+                        {item.customMaskRects ? ' 개별' : ''}
                         {item.rotationDeg !== 0 ? ` ${item.rotationDeg}°` : ''}
                       </span>
                     )}
@@ -455,7 +557,7 @@ export function PrivacyMaskingStep({
             />
             <span className="text-sm leading-snug text-[#1c242b]">
               <strong className="font-bold">
-                모든 사진({images.length}장)에서 학생 실명·학번이 검은 가림막으로 가려졌음을 확인했습니다.
+                모든 사진({images.length}장)에서 학생 실명·학번·서명 등 개인정보가 가려졌음을 확인했습니다.
               </strong>
               <span className="mt-0.5 block text-xs text-[#6c7682]">
                 전송되는 페이로드에는 파일명과 원본 사진이 포함되지 않으며, 익명 번호와 마스킹된 저용량 JPEG만 전달됩니다.

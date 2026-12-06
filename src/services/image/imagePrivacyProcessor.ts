@@ -1,4 +1,10 @@
-import type { MaskedImageItem, MaskPresetId, MaskRect } from '../../types/worksheet';
+import type {
+  LabeledMaskRect,
+  MaskedImageItem,
+  MaskPresetId,
+  MaskRect,
+  MultiMaskPresetId,
+} from '../../types/worksheet';
 
 export const MAX_LONG_EDGE_PX = 1600;
 export const DEFAULT_JPEG_QUALITY = 0.82;
@@ -22,6 +28,82 @@ export const MASK_PRESETS: Record<MaskPresetId, { label: string; rect: MaskRect 
     rect: { nx: 0, ny: 0, nw: 0, nh: 0 },
   },
 };
+
+export const MULTI_MASK_PRESETS: Record<
+  MultiMaskPresetId,
+  { label: string; rects: LabeledMaskRect[] }
+> = {
+  'top-right': {
+    label: '우상단 이름칸',
+    rects: [{ id: 'mask-1', label: '이름칸', nx: 0.73, ny: 0.02, nw: 0.25, nh: 0.12 }],
+  },
+  'top-left': {
+    label: '좌상단 이름칸',
+    rects: [{ id: 'mask-1', label: '이름칸', nx: 0.02, ny: 0.02, nw: 0.25, nh: 0.12 }],
+  },
+  'top-full': {
+    label: '상단 전체 15%',
+    rects: [{ id: 'mask-1', label: '상단 전체', nx: 0.0, ny: 0.0, nw: 1.0, nh: 0.15 }],
+  },
+  'top-right-and-bottom-left': {
+    label: '우상단 이름 + 좌하단 서명',
+    rects: [
+      { id: 'mask-1', label: '우상단 이름', nx: 0.73, ny: 0.02, nw: 0.25, nh: 0.12 },
+      { id: 'mask-2', label: '좌하단 서명', nx: 0.02, ny: 0.87, nw: 0.28, nh: 0.11 },
+    ],
+  },
+  none: {
+    label: '모두 지우기',
+    rects: [],
+  },
+};
+
+export function createMaskId(): string {
+  return `mask-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
+}
+
+export function isHeicFile(file: { name: string; type?: string }): boolean {
+  const mime = (file.type ?? '').toLowerCase();
+  if (mime === 'image/heic' || mime === 'image/heif') return true;
+  return /\.(heic|heif)$/i.test(file.name);
+}
+
+/**
+ * Converts HEIC/HEIF files to JPEG Blobs via lazy-loaded heic2any when needed.
+ * Allows passing an optional custom converter for deterministic unit testing.
+ */
+export async function convertHeicBlobIfNeeded(
+  file: File,
+  customConverter?: (blob: Blob) => Promise<Blob>,
+): Promise<Blob> {
+  if (!isHeicFile(file)) {
+    return file;
+  }
+
+  if (customConverter) {
+    return customConverter(file);
+  }
+
+  // First try native browser decoding (Safari/macOS supports HEIC natively)
+  if (typeof createImageBitmap === 'function') {
+    try {
+      const probe = await createImageBitmap(file);
+      probe.close();
+      return file;
+    } catch {
+      // Proceed to lazy-loaded heic2any fallback for Chrome/Windows/Android
+    }
+  }
+
+  const mod = await import('heic2any');
+  const heic2any = mod.default;
+  const converted = await heic2any({
+    blob: file,
+    toType: 'image/jpeg',
+    quality: 0.9,
+  });
+  return Array.isArray(converted) ? converted[0] : converted;
+}
 
 export function clampNormalizedRect(rect: MaskRect): MaskRect {
   const nx = Math.min(1, Math.max(0, Number.isFinite(rect.nx) ? rect.nx : 0));
@@ -76,8 +158,7 @@ export function computePixelMaskRect(
 }
 
 /**
- * Applies opaque black (#000000) mask directly on RGBA pixel buffer.
- * Works identically in browser Canvas and unit tests without canvas binaries.
+ * Applies a single opaque black (#000000) mask rectangle directly on RGBA pixel buffer.
  */
 export function applyOpaqueBlackMaskToBuffer(
   rgba: Uint8ClampedArray,
@@ -99,8 +180,21 @@ export function applyOpaqueBlackMaskToBuffer(
 }
 
 /**
+ * Applies multiple opaque black (#000000) mask rectangles on RGBA pixel buffer.
+ */
+export function applyOpaqueBlackMasksToBuffer(
+  rgba: Uint8ClampedArray,
+  imageWidth: number,
+  imageHeight: number,
+  normalizedRects: MaskRect[],
+): PixelRect[] {
+  return normalizedRects.map((rect) =>
+    applyOpaqueBlackMaskToBuffer(rgba, imageWidth, imageHeight, rect),
+  );
+}
+
+/**
  * Enhances faint pencil strokes by increasing contrast & gentle gamma tightening.
- * contrastPercent in [0, 60] (e.g., 20 = +20% contrast boost).
  */
 export function applyPencilContrastToBuffer(
   rgba: Uint8ClampedArray,
@@ -135,15 +229,18 @@ function loadImageElement(src: string): Promise<HTMLImageElement> {
 }
 
 /**
- * Reads an uploaded image File into an EXIF-oriented normalized data URL
- * so smartphones' rotated shots display upright before masking.
+ * Reads an uploaded image File (including iPhone .heic/.heif) into an
+ * EXIF-oriented normalized data URL.
  */
 export async function readImageFileToDataUrl(
   file: File,
-): Promise<{ dataUrl: string; width: number; height: number }> {
+): Promise<{ dataUrl: string; width: number; height: number; convertedFromHeic: boolean }> {
+  const wasHeic = isHeicFile(file);
+  const workingBlob = await convertHeicBlobIfNeeded(file);
+
   if (typeof createImageBitmap === 'function') {
     try {
-      const bitmap = await createImageBitmap(file, {
+      const bitmap = await createImageBitmap(workingBlob, {
         imageOrientation: 'from-image',
       });
       const scaled = computeScaledDimensions(bitmap.width, bitmap.height, MAX_LONG_EDGE_PX);
@@ -160,6 +257,7 @@ export async function readImageFileToDataUrl(
           dataUrl: canvas.toDataURL('image/jpeg', 0.9),
           width: scaled.width,
           height: scaled.height,
+          convertedFromHeic: wasHeic,
         };
       }
       bitmap.close();
@@ -172,7 +270,7 @@ export async function readImageFileToDataUrl(
     const reader = new FileReader();
     reader.onload = () => resolve(String(reader.result));
     reader.onerror = () => reject(new Error('파일을 읽는 중 오류가 발생했습니다.'));
-    reader.readAsDataURL(file);
+    reader.readAsDataURL(workingBlob);
   });
 
   const img = await loadImageElement(rawDataUrl);
@@ -182,7 +280,12 @@ export async function readImageFileToDataUrl(
   canvas.height = scaled.height;
   const ctx = canvas.getContext('2d');
   if (!ctx) {
-    return { dataUrl: rawDataUrl, width: img.naturalWidth, height: img.naturalHeight };
+    return {
+      dataUrl: rawDataUrl,
+      width: img.naturalWidth,
+      height: img.naturalHeight,
+      convertedFromHeic: wasHeic,
+    };
   }
   ctx.fillStyle = '#ffffff';
   ctx.fillRect(0, 0, scaled.width, scaled.height);
@@ -191,6 +294,7 @@ export async function readImageFileToDataUrl(
     dataUrl: canvas.toDataURL('image/jpeg', 0.9),
     width: scaled.width,
     height: scaled.height,
+    convertedFromHeic: wasHeic,
   };
 }
 
@@ -201,7 +305,6 @@ export async function convertPdfFileToImages(
   file: File,
 ): Promise<Array<{ dataUrl: string; width: number; height: number; pageLabel: string }>> {
   const pdfjs = await import('pdfjs-dist');
-  // Use bundled worker URL resolved by Vite
   const workerUrl = new URL(
     'pdfjs-dist/build/pdf.worker.min.mjs',
     import.meta.url,
@@ -243,7 +346,7 @@ export async function convertPdfFileToImages(
 
 export interface ProcessMaskedSheetOptions {
   sourceDataUrl: string;
-  maskRect: MaskRect;
+  maskRects: MaskRect[];
   rotationDeg: 0 | 90 | 180 | 270;
   contrastBoost: number;
   maxLongEdge?: number;
@@ -260,14 +363,14 @@ export interface ProcessedMaskedSheetResult {
 
 /**
  * Renders the rotated, resized (<=1600px), contrast-enhanced, and strictly
- * opaque-black (#000000) name-masked JPEG in local browser Canvas.
+ * opaque-black (#000000) multi-masked JPEG in local browser Canvas.
  */
 export async function processMaskedSheet(
   options: ProcessMaskedSheetOptions,
 ): Promise<ProcessedMaskedSheetResult> {
   const {
     sourceDataUrl,
-    maskRect,
+    maskRects,
     rotationDeg,
     contrastBoost,
     maxLongEdge = MAX_LONG_EDGE_PX,
@@ -305,11 +408,13 @@ export async function processMaskedSheet(
     ctx.putImageData(imgData, 0, 0);
   }
 
-  // Strictly burn opaque black (#000000) mask rectangle into pixels
-  const pxRect = computePixelMaskRect(width, height, maskRect);
-  if (pxRect.width > 0 && pxRect.height > 0) {
-    ctx.fillStyle = '#000000';
-    ctx.fillRect(pxRect.x, pxRect.y, pxRect.width, pxRect.height);
+  // Strictly burn all opaque black (#000000) mask rectangles into pixels
+  ctx.fillStyle = '#000000';
+  for (const rect of maskRects) {
+    const pxRect = computePixelMaskRect(width, height, rect);
+    if (pxRect.width > 0 && pxRect.height > 0) {
+      ctx.fillRect(pxRect.x, pxRect.y, pxRect.width, pxRect.height);
+    }
   }
 
   const maskedDataUrl = canvas.toDataURL('image/jpeg', jpegQuality);
@@ -327,15 +432,15 @@ export async function processMaskedSheet(
 
 export async function reprocessAllSheets(
   items: MaskedImageItem[],
-  globalMaskRect: MaskRect,
+  globalMaskRects: LabeledMaskRect[],
   contrastBoost: number,
 ): Promise<MaskedImageItem[]> {
   const updated: MaskedImageItem[] = [];
   for (const item of items) {
-    const effectiveMask = item.customMaskRect ?? globalMaskRect;
+    const effectiveMasks = item.customMaskRects ?? globalMaskRects;
     const processed = await processMaskedSheet({
       sourceDataUrl: item.sourceDataUrl,
-      maskRect: effectiveMask,
+      maskRects: effectiveMasks,
       rotationDeg: item.rotationDeg,
       contrastBoost,
     });

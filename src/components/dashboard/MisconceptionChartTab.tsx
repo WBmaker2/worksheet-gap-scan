@@ -5,6 +5,7 @@ import {
   Check,
   Copy,
   Lightbulb,
+  Presentation,
   Users,
 } from 'lucide-react';
 import type {
@@ -13,12 +14,14 @@ import type {
   VerifiedStatsReport,
 } from '../../types/worksheet';
 import { MathText } from '../common/MathText';
+import { QuestionMisconceptionHeatmap } from './QuestionMisconceptionHeatmap';
 
 interface MisconceptionChartTabProps {
   examConfig: ExamConfig;
   verifiedStats: VerifiedStatsReport;
   remedialPackage: RemedialPackage;
   onJumpToWorksheet: (clusterId: string) => void;
+  onOpenPresentationMode: () => void;
 }
 
 const CLUSTER_COLORS = ['#be123c', '#b45309', '#0f5c5c', '#4338ca', '#64748b'];
@@ -28,8 +31,10 @@ export function MisconceptionChartTab({
   verifiedStats,
   remedialPackage,
   onJumpToWorksheet,
+  onOpenPresentationMode,
 }: MisconceptionChartTabProps) {
   const [copiedScript, setCopiedScript] = useState(false);
+  const [selectedQuestionId, setSelectedQuestionId] = useState<string | null>(null);
 
   const handleCopyScript = async () => {
     try {
@@ -40,6 +45,10 @@ export function MisconceptionChartTab({
       // Ignore clipboard permission errors
     }
   };
+
+  const visibleClusters = selectedQuestionId
+    ? verifiedStats.clusters.filter((c) => c.questionId === selectedQuestionId)
+    : verifiedStats.clusters;
 
   // Build SVG Donut chart segments for score bands
   const total = Math.max(1, verifiedStats.totalStudents);
@@ -56,7 +65,7 @@ export function MisconceptionChartTab({
 
   return (
     <div className="space-y-6">
-      {/* Deterministic Stats Verification Warnings (if any) */}
+      {/* Deterministic Stats Verification Warnings */}
       {verifiedStats.warnings.length > 0 && (
         <div className="rounded-xl border border-[#fcd34d] bg-[#fffbeb] p-4 text-xs text-[#92400e]">
           <div className="mb-1 flex items-center gap-1.5 font-bold">
@@ -71,17 +80,30 @@ export function MisconceptionChartTab({
         </div>
       )}
 
-      {/* Summary Overview Strip */}
+      {/* Summary Overview Strip + Classroom TV Mode CTA */}
       <section className="rounded-2xl border border-[#dfdcd3] bg-white p-5">
         <div className="flex flex-wrap items-start justify-between gap-4">
-          <div className="max-w-3xl">
-            <h2 className="text-base font-bold text-[#1c242b]">
-              {examConfig.subject || '교과'} ({examConfig.grade || '학년'}) —{' '}
-              {examConfig.unitTitle || '서술형 평가'} 오개념 진단 요약
-            </h2>
+          <div className="max-w-2xl">
+            <div className="flex flex-wrap items-center gap-2">
+              <h2 className="text-base font-bold text-[#1c242b]">
+                {examConfig.subject || '교과'} ({examConfig.grade || '학년'}) —{' '}
+                {examConfig.unitTitle || '서술형 평가'} 오개념 진단 요약
+              </h2>
+            </div>
             <p className="mt-1.5 text-sm leading-relaxed text-[#334155]">
               <MathText text={verifiedStats.overallSummary} />
             </p>
+            <div className="mt-3">
+              <button
+                type="button"
+                data-testid="open-tv-presentation-btn"
+                onClick={onOpenPresentationMode}
+                className="inline-flex items-center gap-2 rounded-xl bg-[#0f5c5c] px-4 py-2 text-xs font-bold text-white transition-colors hover:bg-[#0b4747]"
+              >
+                <Presentation className="h-4 w-4" aria-hidden="true" />
+                <span>교실 TV 5분 재지도 모드 열기</span>
+              </button>
+            </div>
           </div>
 
           <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
@@ -128,9 +150,17 @@ export function MisconceptionChartTab({
         </div>
       </section>
 
+      {/* Multi-Question Heatmap Matrix (when 2+ questions) */}
+      {verifiedStats.questionSummaries && verifiedStats.questionSummaries.length > 1 && (
+        <QuestionMisconceptionHeatmap
+          summaries={verifiedStats.questionSummaries}
+          selectedQuestionId={selectedQuestionId}
+          onSelectQuestionId={setSelectedQuestionId}
+        />
+      )}
+
       {/* Visual Charts Row: Donut + Horizontal Misconception Bar Chart */}
       <div className="grid gap-6 lg:grid-cols-12">
-        {/* Donut Chart */}
         <section className="rounded-2xl border border-[#dfdcd3] bg-white p-5 lg:col-span-4">
           <h3 className="text-sm font-bold text-[#1c242b]">학급 정오답 분포</h3>
           <div className="mt-4 flex flex-col items-center gap-4 sm:flex-row lg:flex-col">
@@ -207,24 +237,23 @@ export function MisconceptionChartTab({
           </div>
         </section>
 
-        {/* Horizontal Misconception TOP Bar Chart */}
         <section className="rounded-2xl border border-[#dfdcd3] bg-white p-5 lg:col-span-8">
           <div className="mb-4 flex items-center justify-between">
             <h3 className="text-sm font-bold text-[#1c242b]">
-              대표 오개념 유형 TOP {verifiedStats.clusters.length} 분포
+              대표 오개념 유형 TOP {visibleClusters.length} 분포
             </h3>
             <span className="text-[11px] text-[#6c7682]">
               전체 학생({verifiedStats.totalStudents}명) 대비 비율
             </span>
           </div>
 
-          {verifiedStats.clusters.length === 0 ? (
+          {visibleClusters.length === 0 ? (
             <div className="rounded-xl bg-[#f7f6f2] px-4 py-10 text-center text-sm text-[#6c7682]">
-              분류된 오개념 유형이 없습니다. 학급 전체가 핵심 개념을 우수하게 성취했습니다!
+              해당 조건에 분류된 오개념 유형이 없습니다.
             </div>
           ) : (
             <div className="space-y-4">
-              {verifiedStats.clusters.map((cluster, idx) => {
+              {visibleClusters.map((cluster, idx) => {
                 const color = CLUSTER_COLORS[idx % CLUSTER_COLORS.length];
                 return (
                   <div key={cluster.clusterId} className="space-y-1.5">
@@ -236,6 +265,11 @@ export function MisconceptionChartTab({
                         >
                           TOP {cluster.rank}
                         </span>
+                        {cluster.questionLabel && (
+                          <span className="mr-1.5 rounded bg-[#efede7] px-1.5 py-0.5 text-[10px] font-semibold text-[#4a5562]">
+                            {cluster.questionLabel}
+                          </span>
+                        )}
                         {cluster.title}
                       </span>
                       <span className="font-bold text-[#1c242b] tabular-nums">
@@ -263,7 +297,7 @@ export function MisconceptionChartTab({
       <section className="space-y-3">
         <h3 className="text-sm font-bold text-[#1c242b]">오개념 유형별 원인 분석 및 배정 학생</h3>
         <div className="grid gap-4 lg:grid-cols-2">
-          {verifiedStats.clusters.map((cluster, idx) => {
+          {visibleClusters.map((cluster, idx) => {
             const color = CLUSTER_COLORS[idx % CLUSTER_COLORS.length];
             return (
               <article
@@ -279,6 +313,11 @@ export function MisconceptionChartTab({
                       >
                         유형 {cluster.rank}
                       </span>
+                      {cluster.questionLabel && (
+                        <span className="rounded bg-[#efede7] px-1.5 py-0.5 text-[11px] font-semibold text-[#4a5562]">
+                          {cluster.questionLabel}
+                        </span>
+                      )}
                       <h4 className="text-sm font-bold text-[#1c242b]">{cluster.title}</h4>
                     </div>
                     <span className="rounded-full bg-[#f7f6f2] px-2.5 py-0.5 text-xs font-bold text-[#1c242b] tabular-nums">
@@ -351,23 +390,33 @@ export function MisconceptionChartTab({
               다음 차시 도입 5분 재지도 스크립트 (학급 전체 발문·판서 가이드)
             </h3>
           </div>
-          <button
-            type="button"
-            onClick={handleCopyScript}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-[#0f5c5c]/30 bg-white px-3 py-1.5 text-xs font-semibold text-[#0f5c5c] hover:bg-[#e6f2f1]"
-          >
-            {copiedScript ? (
-              <>
-                <Check className="h-3.5 w-3.5" aria-hidden="true" />
-                <span>복사됨</span>
-              </>
-            ) : (
-              <>
-                <Copy className="h-3.5 w-3.5" aria-hidden="true" />
-                <span>스크립트 복사</span>
-              </>
-            )}
-          </button>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={onOpenPresentationMode}
+              className="inline-flex items-center gap-1.5 rounded-lg bg-[#0f5c5c] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#0b4747]"
+            >
+              <Presentation className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>TV 화면 띄우기</span>
+            </button>
+            <button
+              type="button"
+              onClick={handleCopyScript}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-[#0f5c5c]/30 bg-white px-3 py-1.5 text-xs font-semibold text-[#0f5c5c] hover:bg-[#e6f2f1]"
+            >
+              {copiedScript ? (
+                <>
+                  <Check className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span>복사됨</span>
+                </>
+              ) : (
+                <>
+                  <Copy className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span>스크립트 복사</span>
+                </>
+              )}
+            </button>
+          </div>
         </div>
 
         <div className="rounded-xl border border-[#dfdcd3] bg-white p-4 text-sm leading-relaxed text-[#1c242b]">

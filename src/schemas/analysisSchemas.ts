@@ -8,6 +8,16 @@ export const legibilityConfidenceSchema = z.enum([
   'LOW_CHECK_NEEDED',
 ]);
 
+export const parsedQuestionResponseSchema = z.object({
+  questionId: z.string().min(1),
+  transcribedText: z.string(),
+  latexFormulas: z.array(z.string()).default([]),
+  diagramSummary: z.string().default(''),
+  scoreBand: scoreBandSchema,
+  legibilityConfidence: legibilityConfidenceSchema,
+  initialErrorMemo: z.string().default(''),
+});
+
 export const parsedStudentAnswerItemSchema = z.object({
   anonId: z.string().min(1),
   transcribedText: z.string(),
@@ -16,6 +26,7 @@ export const parsedStudentAnswerItemSchema = z.object({
   scoreBand: scoreBandSchema,
   legibilityConfidence: legibilityConfidenceSchema,
   initialErrorMemo: z.string().default(''),
+  questionResults: z.array(parsedQuestionResponseSchema).optional(),
 });
 
 export const batchParseResultSchema = z.object({
@@ -53,6 +64,8 @@ export const misconceptionClusterSchema = z.object({
   percentage: z.number().min(0).max(100),
   representativeExamples: z.array(z.string()).default([]),
   teachingPoint: z.string().default(''),
+  questionId: z.string().optional(),
+  questionLabel: z.string().optional(),
 });
 
 export const misconceptionAnalysisSchema = z.object({
@@ -60,6 +73,89 @@ export const misconceptionAnalysisSchema = z.object({
   fiveMinuteReteachFocus: z.string().default(''),
   clusters: z.array(misconceptionClusterSchema),
 });
+
+// ---- Structured Visual Aid Zod Schemas ----
+
+export const fractionBarVisualAidSchema = z.object({
+  kind: z.literal('fraction_bar'),
+  title: z.string().min(1),
+  caption: z.string().default(''),
+  bars: z
+    .array(
+      z.object({
+        label: z.string().min(1),
+        denominator: z.number().int().min(1).max(20),
+        shadedCount: z.number().int().min(0).max(20),
+        colorRole: z.enum(['primary', 'secondary', 'result']).default('primary'),
+      }),
+    )
+    .min(1),
+});
+
+export const numberLineVisualAidSchema = z.object({
+  kind: z.literal('number_line'),
+  title: z.string().min(1),
+  caption: z.string().default(''),
+  min: z.number(),
+  max: z.number(),
+  step: z.number().positive(),
+  points: z.array(
+    z.object({
+      value: z.number(),
+      label: z.string(),
+      highlight: z.boolean().optional(),
+    }),
+  ),
+  jumps: z
+    .array(
+      z.object({
+        from: z.number(),
+        to: z.number(),
+        label: z.string(),
+      }),
+    )
+    .optional(),
+});
+
+export const flowDiagramVisualAidSchema = z.object({
+  kind: z.literal('flow_diagram'),
+  title: z.string().min(1),
+  caption: z.string().default(''),
+  nodes: z
+    .array(
+      z.object({
+        id: z.string().min(1),
+        label: z.string().min(1),
+        subLabel: z.string().optional(),
+        tone: z.enum(['neutral', 'warn', 'ok']).optional(),
+      }),
+    )
+    .min(1),
+  edges: z
+    .array(
+      z.object({
+        from: z.string().min(1),
+        to: z.string().min(1),
+        label: z.string().optional(),
+      }),
+    )
+    .default([]),
+});
+
+export const conceptTableVisualAidSchema = z.object({
+  kind: z.literal('concept_table'),
+  title: z.string().min(1),
+  caption: z.string().default(''),
+  headers: z.array(z.string()).min(1),
+  rows: z.array(z.array(z.string())).min(1),
+});
+
+export const visualAidSpecSchema = z.discriminatedUnion('kind', [
+  fractionBarVisualAidSchema,
+  numberLineVisualAidSchema,
+  flowDiagramVisualAidSchema,
+  conceptTableVisualAidSchema,
+]);
 
 export const scaffoldingQuestionSchema = z.object({
   number: z.number().int().min(1),
@@ -82,8 +178,32 @@ export const remedialWorksheetSchema = z.object({
     misconception: z.string().min(1),
     correctConcept: z.string().min(1),
   }),
+  visualAid: visualAidSpecSchema.nullable().optional(),
   scaffoldingQuestions: z.array(scaffoldingQuestionSchema).min(1),
   checkQuestions: z.array(checkQuestionSchema).min(1),
+  teacherGuide: z.object({
+    answers: z.array(z.string()),
+    explanations: z.array(z.string()),
+  }),
+});
+
+export const challengeQuestionSchema = z.object({
+  number: z.number().int().min(1),
+  category: z.enum(['조건 변형', '오류 찾기', '문제 만들기', '심화 서술']).default('심화 서술'),
+  prompt: z.string().min(1),
+  hint: z.string().default(''),
+  answerSpaceLines: z.number().int().min(2).max(10).default(4),
+});
+
+export const enrichmentWorksheetSchema = z.object({
+  worksheetTitle: z.string().min(1),
+  targetAudienceLabel: z.string().default(''),
+  conceptExtensionBox: z.object({
+    keyPrinciple: z.string().min(1),
+    realWorldOrNextUnitLink: z.string().min(1),
+  }),
+  visualAid: visualAidSpecSchema.nullable().optional(),
+  challengeQuestions: z.array(challengeQuestionSchema).min(1),
   teacherGuide: z.object({
     answers: z.array(z.string()),
     explanations: z.array(z.string()),
@@ -102,60 +222,101 @@ export const studentFeedbackRowSchema = z.object({
 export const remedialPackageSchema = z.object({
   fiveMinuteReteachScript: z.string().min(1),
   worksheets: z.array(remedialWorksheetSchema),
+  enrichmentWorksheet: enrichmentWorksheetSchema.nullable().optional(),
   studentFeedbacks: z.array(studentFeedbackRowSchema),
 });
 
 // ---- JSON Schemas for Gemini Interactions API response_format.schema ----
 
-export const batchParseResultJsonSchema: Record<string, unknown> = {
+const questionResponseJsonSchema: Record<string, unknown> = {
   type: 'object',
   properties: {
-    answers: {
+    questionId: { type: 'string', description: '문항 ID (예: Q1, Q2)' },
+    transcribedText: { type: 'string' },
+    latexFormulas: { type: 'array', items: { type: 'string' } },
+    diagramSummary: { type: 'string' },
+    scoreBand: { type: 'string', enum: ['CORRECT', 'PARTIAL', 'INCORRECT', 'BLANK'] },
+    legibilityConfidence: { type: 'string', enum: ['HIGH', 'MEDIUM', 'LOW_CHECK_NEEDED'] },
+    initialErrorMemo: { type: 'string' },
+  },
+  required: [
+    'questionId',
+    'transcribedText',
+    'latexFormulas',
+    'diagramSummary',
+    'scoreBand',
+    'legibilityConfidence',
+    'initialErrorMemo',
+  ],
+};
+
+export function buildBatchParseResultJsonSchema(includeMultiQuestion: boolean): Record<string, unknown> {
+  const itemProperties: Record<string, unknown> = {
+    anonId: { type: 'string', description: '익명 학생 ID (예: 학생 01)' },
+    transcribedText: {
+      type: 'string',
+      description: '학생 손글씨 서술 내용 전사 (수식은 $...$ LaTeX 표기)',
+    },
+    latexFormulas: {
       type: 'array',
-      items: {
-        type: 'object',
-        properties: {
-          anonId: { type: 'string', description: '익명 학생 ID (예: 학생 01)' },
-          transcribedText: {
-            type: 'string',
-            description: '학생 손글씨 서술 내용 전사 (수식은 $...$ LaTeX 표기)',
-          },
-          latexFormulas: {
-            type: 'array',
-            items: { type: 'string' },
-            description: '추출된 핵심 수식 또는 화학식 목록 (LaTeX)',
-          },
-          diagramSummary: {
-            type: 'string',
-            description: '학생이 그린 그림·도식·그래프의 객관적 묘사 (없으면 빈 문자열)',
-          },
-          scoreBand: {
-            type: 'string',
-            enum: ['CORRECT', 'PARTIAL', 'INCORRECT', 'BLANK'],
-          },
-          legibilityConfidence: {
-            type: 'string',
-            enum: ['HIGH', 'MEDIUM', 'LOW_CHECK_NEEDED'],
-          },
-          initialErrorMemo: {
-            type: 'string',
-            description: '초기 오개념 또는 실수 관찰 메모 (정답이면 빈 문자열)',
-          },
+      items: { type: 'string' },
+      description: '추출된 핵심 수식 또는 화학식 목록 (LaTeX)',
+    },
+    diagramSummary: {
+      type: 'string',
+      description: '학생이 그린 그림·도식·그래프의 객관적 묘사 (없으면 빈 문자열)',
+    },
+    scoreBand: {
+      type: 'string',
+      enum: ['CORRECT', 'PARTIAL', 'INCORRECT', 'BLANK'],
+    },
+    legibilityConfidence: {
+      type: 'string',
+      enum: ['HIGH', 'MEDIUM', 'LOW_CHECK_NEEDED'],
+    },
+    initialErrorMemo: {
+      type: 'string',
+      description: '초기 오개념 또는 실수 관찰 메모 (정답이면 빈 문자열)',
+    },
+  };
+
+  const required = [
+    'anonId',
+    'transcribedText',
+    'latexFormulas',
+    'diagramSummary',
+    'scoreBand',
+    'legibilityConfidence',
+    'initialErrorMemo',
+  ];
+
+  if (includeMultiQuestion) {
+    itemProperties.questionResults = {
+      type: 'array',
+      items: questionResponseJsonSchema,
+      description: '다문항 활동지일 때 문항 ID별 개별 파싱 결과',
+    };
+    required.push('questionResults');
+  }
+
+  return {
+    type: 'object',
+    properties: {
+      answers: {
+        type: 'array',
+        items: {
+          type: 'object',
+          properties: itemProperties,
+          required,
         },
-        required: [
-          'anonId',
-          'transcribedText',
-          'latexFormulas',
-          'diagramSummary',
-          'scoreBand',
-          'legibilityConfidence',
-          'initialErrorMemo',
-        ],
       },
     },
-  },
-  required: ['answers'],
-};
+    required: ['answers'],
+  };
+}
+
+export const batchParseResultJsonSchema: Record<string, unknown> =
+  buildBatchParseResultJsonSchema(false);
 
 export const singleReReadJsonSchema: Record<string, unknown> = {
   type: 'object',
@@ -232,7 +393,10 @@ export const misconceptionAnalysisJsonSchema: Record<string, unknown> = {
           clusterId: { type: 'string', description: '유형 식별자 (예: TYPE_1)' },
           rank: { type: 'integer' },
           title: { type: 'string', description: '간결하고 명확한 오개념 유형명' },
-          cognitiveCause: { type: 'string', description: '학생들이 이런 오류를 일으키는 인지적·개념적 원인' },
+          cognitiveCause: {
+            type: 'string',
+            description: '학생들이 이런 오류를 일으키는 인지적·개념적 원인',
+          },
           studentIds: {
             type: 'array',
             items: { type: 'string' },
@@ -245,7 +409,18 @@ export const misconceptionAnalysisJsonSchema: Record<string, unknown> = {
             items: { type: 'string' },
             description: '대표 오답 서술 사례 1~3건 (LaTeX 수식 포함 가능)',
           },
-          teachingPoint: { type: 'string', description: '교사가 바로 짚어줄 핵심 지도 포인트' },
+          teachingPoint: {
+            type: 'string',
+            description: '교사가 바로 짚어줄 핵심 지도 포인트',
+          },
+          questionId: {
+            type: 'string',
+            description: '다문항일 때 주요 관련 문항 ID (예: Q1)',
+          },
+          questionLabel: {
+            type: 'string',
+            description: '다문항일 때 문항 라벨 (예: 문항 1)',
+          },
         },
         required: [
           'clusterId',
@@ -262,6 +437,88 @@ export const misconceptionAnalysisJsonSchema: Record<string, unknown> = {
     },
   },
   required: ['overallSummary', 'fiveMinuteReteachFocus', 'clusters'],
+};
+
+const visualAidJsonSchema: Record<string, unknown> = {
+  type: ['object', 'null'],
+  description:
+    '학습지 시각 도식 스펙. fraction_bar(분수 막대), number_line(수직선), flow_diagram(개념 흐름/힘 화살표), concept_table(개념 비교표) 중 교과에 가장 적합한 1종을 선택.',
+  properties: {
+    kind: {
+      type: 'string',
+      enum: ['fraction_bar', 'number_line', 'flow_diagram', 'concept_table'],
+    },
+    title: { type: 'string' },
+    caption: { type: 'string' },
+    bars: {
+      type: 'array',
+      items: {
+        type: 'object',
+        properties: {
+          label: { type: 'string' },
+          denominator: { type: 'integer' },
+          shadedCount: { type: 'integer' },
+          colorRole: { type: 'string', enum: ['primary', 'secondary', 'result'] },
+        },
+        required: ['label', 'denominator', 'shadedCount', 'colorRole'],
+      },
+    },
+    min: { type: 'number' },
+    max: { type: 'number' },
+    step: { type: 'number' },
+    points: {
+      type: 'array',
+      items: {
+        type: 'object',
+        properties: {
+          value: { type: 'number' },
+          label: { type: 'string' },
+          highlight: { type: 'boolean' },
+        },
+        required: ['value', 'label'],
+      },
+    },
+    jumps: {
+      type: 'array',
+      items: {
+        type: 'object',
+        properties: {
+          from: { type: 'number' },
+          to: { type: 'number' },
+          label: { type: 'string' },
+        },
+        required: ['from', 'to', 'label'],
+      },
+    },
+    nodes: {
+      type: 'array',
+      items: {
+        type: 'object',
+        properties: {
+          id: { type: 'string' },
+          label: { type: 'string' },
+          subLabel: { type: 'string' },
+          tone: { type: 'string', enum: ['neutral', 'warn', 'ok'] },
+        },
+        required: ['id', 'label'],
+      },
+    },
+    edges: {
+      type: 'array',
+      items: {
+        type: 'object',
+        properties: {
+          from: { type: 'string' },
+          to: { type: 'string' },
+          label: { type: 'string' },
+        },
+        required: ['from', 'to'],
+      },
+    },
+    headers: { type: 'array', items: { type: 'string' } },
+    rows: { type: 'array', items: { type: 'array', items: { type: 'string' } } },
+  },
+  required: ['kind', 'title', 'caption'],
 };
 
 export const remedialPackageJsonSchema: Record<string, unknown> = {
@@ -287,6 +544,7 @@ export const remedialPackageJsonSchema: Record<string, unknown> = {
             },
             required: ['misconception', 'correctConcept'],
           },
+          visualAid: visualAidJsonSchema,
           scaffoldingQuestions: {
             type: 'array',
             items: {
@@ -332,6 +590,55 @@ export const remedialPackageJsonSchema: Record<string, unknown> = {
         ],
       },
     },
+    enrichmentWorksheet: {
+      type: 'object',
+      description: '이미 정답을 맞힌 학생(CORRECT)을 위한 심화·도전 활동지',
+      properties: {
+        worksheetTitle: { type: 'string' },
+        targetAudienceLabel: { type: 'string' },
+        conceptExtensionBox: {
+          type: 'object',
+          properties: {
+            keyPrinciple: { type: 'string' },
+            realWorldOrNextUnitLink: { type: 'string' },
+          },
+          required: ['keyPrinciple', 'realWorldOrNextUnitLink'],
+        },
+        visualAid: visualAidJsonSchema,
+        challengeQuestions: {
+          type: 'array',
+          items: {
+            type: 'object',
+            properties: {
+              number: { type: 'integer' },
+              category: {
+                type: 'string',
+                enum: ['조건 변형', '오류 찾기', '문제 만들기', '심화 서술'],
+              },
+              prompt: { type: 'string' },
+              hint: { type: 'string' },
+              answerSpaceLines: { type: 'integer' },
+            },
+            required: ['number', 'category', 'prompt', 'hint', 'answerSpaceLines'],
+          },
+        },
+        teacherGuide: {
+          type: 'object',
+          properties: {
+            answers: { type: 'array', items: { type: 'string' } },
+            explanations: { type: 'array', items: { type: 'string' } },
+          },
+          required: ['answers', 'explanations'],
+        },
+      },
+      required: [
+        'worksheetTitle',
+        'targetAudienceLabel',
+        'conceptExtensionBox',
+        'challengeQuestions',
+        'teacherGuide',
+      ],
+    },
     studentFeedbacks: {
       type: 'array',
       items: {
@@ -358,5 +665,10 @@ export const remedialPackageJsonSchema: Record<string, unknown> = {
       },
     },
   },
-  required: ['fiveMinuteReteachScript', 'worksheets', 'studentFeedbacks'],
+  required: [
+    'fiveMinuteReteachScript',
+    'worksheets',
+    'enrichmentWorksheet',
+    'studentFeedbacks',
+  ],
 };

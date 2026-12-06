@@ -1,11 +1,18 @@
 import JSZip from 'jszip';
+import type { VisualAidSpec } from '../../types/visualAid';
 import type {
+  EnrichmentWorksheet,
   ExamConfig,
   MisconceptionCluster,
   RemedialPackage,
   RemedialWorksheet,
   VerifiedStatsReport,
 } from '../../types/worksheet';
+import type { RetestComparisonReport } from '../stats/retestDiffCalculator';
+import {
+  renderVisualAidToPngBytes,
+  type RenderedPngAsset,
+} from '../visual/svgToPngConverter';
 import {
   buildContainerXml,
   buildManifestXml,
@@ -13,18 +20,38 @@ import {
   buildVersionXml,
   HWPX_MIMETYPE,
 } from './templates/containerXml';
-import { buildContentHpf } from './templates/contentHpf';
+import { buildContentHpf, type HpfBinaryItem } from './templates/contentHpf';
+import { buildEnrichmentWorksheetSectionXml } from './templates/enrichmentWorksheetXml';
 import { buildHeaderXml } from './templates/headerXml';
-import { buildStudentWorksheetSectionXml } from './templates/studentWorksheetXml';
+import {
+  buildStudentWorksheetSectionXml,
+  type EmbeddedPictureSpec,
+} from './templates/studentWorksheetXml';
 import { buildTeacherReportSectionXml } from './templates/teacherReportXml';
 import { sanitizeFilename } from './xmlEscape';
+
+export type VisualAidPngConverter = (spec: VisualAidSpec) => Promise<RenderedPngAsset | null>;
+
+interface EmbeddedBinaryEntry {
+  id: string;
+  href: string;
+  mediaType: string;
+  bytes: Uint8Array;
+}
 
 async function packageHwpxArchive(params: {
   title: string;
   section0Xml: string;
   previewText: string;
+  embeddedBinaries?: EmbeddedBinaryEntry[];
 }): Promise<Uint8Array> {
   const zip = new JSZip();
+  const binaries = params.embeddedBinaries ?? [];
+  const hpfItems: HpfBinaryItem[] = binaries.map((b) => ({
+    id: b.id,
+    href: b.href,
+    mediaType: b.mediaType,
+  }));
 
   // CRITICAL: Per OWPML / OCF specification, 'mimetype' MUST be the first entry
   // and MUST be stored uncompressed (STORE).
@@ -33,9 +60,16 @@ async function packageHwpxArchive(params: {
   zip.file('settings.xml', buildSettingsXml(), { compression: 'DEFLATE' });
   zip.file('META-INF/container.xml', buildContainerXml(), { compression: 'DEFLATE' });
   zip.file('META-INF/manifest.xml', buildManifestXml(), { compression: 'DEFLATE' });
-  zip.file('Contents/content.hpf', buildContentHpf(params.title), { compression: 'DEFLATE' });
+  zip.file('Contents/content.hpf', buildContentHpf(params.title, '오개념 스캔 스튜디오', hpfItems), {
+    compression: 'DEFLATE',
+  });
   zip.file('Contents/header.xml', buildHeaderXml(), { compression: 'DEFLATE' });
   zip.file('Contents/section0.xml', params.section0Xml, { compression: 'DEFLATE' });
+
+  for (const bin of binaries) {
+    zip.file(bin.href, bin.bytes, { compression: 'DEFLATE' });
+  }
+
   zip.file('Preview/PrvText.txt', params.previewText, { compression: 'DEFLATE' });
 
   return zip.generateAsync({
@@ -45,12 +79,48 @@ async function packageHwpxArchive(params: {
   });
 }
 
+async function prepareVisualAidBinary(
+  visualAid: VisualAidSpec | null | undefined,
+  pngConverter: VisualAidPngConverter = renderVisualAidToPngBytes,
+): Promise<{
+  picSpec: EmbeddedPictureSpec | null;
+  binaries: EmbeddedBinaryEntry[];
+}> {
+  if (!visualAid) {
+    return { picSpec: null, binaries: [] };
+  }
+  const png = await pngConverter(visualAid);
+  if (!png) {
+    return { picSpec: null, binaries: [] };
+  }
+  const id = 'image1';
+  return {
+    picSpec: {
+      binaryItemId: id,
+      widthPx: png.widthPx,
+      heightPx: png.heightPx,
+      title: visualAid.title,
+      caption: visualAid.caption,
+    },
+    binaries: [
+      {
+        id,
+        href: 'BinData/image1.png',
+        mediaType: 'image/png',
+        bytes: png.pngBytes,
+      },
+    ],
+  };
+}
+
 export async function buildStudentWorksheetHwpx(
   examConfig: ExamConfig,
   cluster: MisconceptionCluster,
   worksheet: RemedialWorksheet,
+  pngConverter: VisualAidPngConverter = renderVisualAidToPngBytes,
 ): Promise<{ bytes: Uint8Array; filename: string }> {
-  const section0Xml = buildStudentWorksheetSectionXml(examConfig, cluster, worksheet);
+  const { picSpec, binaries } = await prepareVisualAidBinary(worksheet.visualAid, pngConverter);
+  const section0Xml = buildStudentWorksheetSectionXml(examConfig, cluster, worksheet, picSpec);
   const previewText = [
     worksheet.worksheetTitle,
     `[유형 ${cluster.rank}] ${cluster.title}`,
@@ -62,9 +132,33 @@ export async function buildStudentWorksheetHwpx(
     title: worksheet.worksheetTitle,
     section0Xml,
     previewText,
+    embeddedBinaries: binaries,
   });
 
   const filename = `보충학습지_유형${cluster.rank}_${sanitizeFilename(cluster.title)}.hwpx`;
+  return { bytes, filename };
+}
+
+export async function buildEnrichmentWorksheetHwpx(
+  examConfig: ExamConfig,
+  worksheet: EnrichmentWorksheet,
+  pngConverter: VisualAidPngConverter = renderVisualAidToPngBytes,
+): Promise<{ bytes: Uint8Array; filename: string }> {
+  const { picSpec, binaries } = await prepareVisualAidBinary(worksheet.visualAid, pngConverter);
+  const section0Xml = buildEnrichmentWorksheetSectionXml(examConfig, worksheet, picSpec);
+  const previewText = [
+    worksheet.worksheetTitle,
+    `핵심 원리 확장: ${worksheet.conceptExtensionBox.keyPrinciple}`,
+  ].join('\n');
+
+  const bytes = await packageHwpxArchive({
+    title: worksheet.worksheetTitle,
+    section0Xml,
+    previewText,
+    embeddedBinaries: binaries,
+  });
+
+  const filename = `심화도전학습지_정답학생용_${sanitizeFilename(examConfig.unitTitle || examConfig.subject || '활동지')}.hwpx`;
   return { bytes, filename };
 }
 
@@ -72,12 +166,14 @@ export async function buildTeacherReportHwpx(
   examConfig: ExamConfig,
   verifiedStats: VerifiedStatsReport,
   remedialPackage: RemedialPackage,
+  retestComparison?: RetestComparisonReport | null,
 ): Promise<{ bytes: Uint8Array; filename: string }> {
   const title = `교사용_오개념분석리포트_${examConfig.unitTitle || examConfig.subject || '활동지'}`;
   const section0Xml = buildTeacherReportSectionXml(
     examConfig,
     verifiedStats,
     remedialPackage,
+    retestComparison,
   );
   const previewText = [
     title,
@@ -101,6 +197,8 @@ export async function buildAllWorksheetsZip(
   examConfig: ExamConfig,
   verifiedStats: VerifiedStatsReport,
   remedialPackage: RemedialPackage,
+  retestComparison?: RetestComparisonReport | null,
+  pngConverter: VisualAidPngConverter = renderVisualAidToPngBytes,
 ): Promise<{ bytes: Uint8Array; filename: string }> {
   const bundleZip = new JSZip();
 
@@ -111,14 +209,25 @@ export async function buildAllWorksheetsZip(
       examConfig,
       cluster,
       worksheet,
+      pngConverter,
     );
     bundleZip.file(filename, bytes);
+  }
+
+  if (remedialPackage.enrichmentWorksheet) {
+    const enrichment = await buildEnrichmentWorksheetHwpx(
+      examConfig,
+      remedialPackage.enrichmentWorksheet,
+      pngConverter,
+    );
+    bundleZip.file(enrichment.filename, enrichment.bytes);
   }
 
   const teacherReport = await buildTeacherReportHwpx(
     examConfig,
     verifiedStats,
     remedialPackage,
+    retestComparison,
   );
   bundleZip.file(teacherReport.filename, teacherReport.bytes);
 

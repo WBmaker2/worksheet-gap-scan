@@ -1,3 +1,5 @@
+import type { VisualAidSpec } from './visualAid';
+
 export type ScoreBand = 'CORRECT' | 'PARTIAL' | 'INCORRECT' | 'BLANK';
 
 export type LegibilityConfidence = 'HIGH' | 'MEDIUM' | 'LOW_CHECK_NEEDED';
@@ -15,16 +17,39 @@ export interface MaskRect {
   nh: number;
 }
 
+export interface LabeledMaskRect extends MaskRect {
+  id: string;
+  label?: string;
+}
+
 export type MaskPresetId = 'top-right' | 'top-left' | 'top-full' | 'none';
+
+export type MultiMaskPresetId =
+  | 'top-right'
+  | 'top-left'
+  | 'top-full'
+  | 'top-right-and-bottom-left'
+  | 'none';
+
+export interface ExamQuestionItem {
+  questionId: string;
+  label: string;
+  questionText: string;
+  modelAnswer: string;
+  keyCriteria: string[];
+}
 
 export interface ExamConfig {
   subject: string;
   grade: string;
   unitTitle: string;
   achievementStandard: string;
+  /** Kept in sync with questions[0] for single-question convenience & legacy compatibility */
   questionText: string;
   modelAnswer: string;
   keyCriteria: string[];
+  /** Multi-question rubric list (1..4 questions) */
+  questions: ExamQuestionItem[];
   deepAnalysis: boolean;
 }
 
@@ -35,8 +60,8 @@ export interface MaskedImageItem {
   sourceDataUrl: string;
   width: number;
   height: number;
-  /** Optional per-sheet override; null/undefined uses global mask */
-  customMaskRect: MaskRect | null;
+  /** Optional per-sheet multi-mask override; null uses session globalMaskRects */
+  customMaskRects: LabeledMaskRect[] | null;
   rotationDeg: 0 | 90 | 180 | 270;
   /** Processed masked JPEG data URL (data:image/jpeg;base64,...) */
   maskedDataUrl: string;
@@ -45,6 +70,16 @@ export interface MaskedImageItem {
   maskedWidth: number;
   maskedHeight: number;
   maskedByteSize: number;
+}
+
+export interface ParsedQuestionResponse {
+  questionId: string;
+  transcribedText: string;
+  latexFormulas: string[];
+  diagramSummary: string;
+  scoreBand: ScoreBand;
+  legibilityConfidence: LegibilityConfidence;
+  initialErrorMemo: string;
 }
 
 export interface ParsedStudentAnswer {
@@ -57,6 +92,8 @@ export interface ParsedStudentAnswer {
   initialErrorMemo: string;
   teacherEdited: boolean;
   zoomReReadApplied?: boolean;
+  /** Present when examConfig.questions.length > 1 */
+  questionResults?: ParsedQuestionResponse[];
 }
 
 export interface MisconceptionCluster {
@@ -69,12 +106,24 @@ export interface MisconceptionCluster {
   percentage: number;
   representativeExamples: string[];
   teachingPoint: string;
+  questionId?: string;
+  questionLabel?: string;
 }
 
 export interface MisconceptionAnalysisRaw {
   overallSummary: string;
   clusters: MisconceptionCluster[];
   fiveMinuteReteachFocus: string;
+}
+
+export interface QuestionStatsSummary {
+  questionId: string;
+  label: string;
+  scoreBandCounts: Record<ScoreBand, number>;
+  correctRate: number;
+  errorRate: number;
+  topClusterTitle: string | null;
+  topClusterCount: number;
 }
 
 export interface VerifiedStatsReport {
@@ -90,6 +139,7 @@ export interface VerifiedStatsReport {
   unknownStudentIds: string[];
   correctStudentIds: string[];
   blankStudentIds: string[];
+  questionSummaries?: QuestionStatsSummary[];
 }
 
 export interface ScaffoldingQuestion {
@@ -113,8 +163,38 @@ export interface RemedialWorksheet {
     misconception: string;
     correctConcept: string;
   };
+  visualAid?: VisualAidSpec | null;
   scaffoldingQuestions: ScaffoldingQuestion[];
   checkQuestions: CheckQuestion[];
+  teacherGuide: {
+    answers: string[];
+    explanations: string[];
+  };
+}
+
+export type ChallengeQuestionCategory =
+  | '조건 변형'
+  | '오류 찾기'
+  | '문제 만들기'
+  | '심화 서술';
+
+export interface ChallengeQuestion {
+  number: number;
+  category: ChallengeQuestionCategory;
+  prompt: string;
+  hint: string;
+  answerSpaceLines: number;
+}
+
+export interface EnrichmentWorksheet {
+  worksheetTitle: string;
+  targetAudienceLabel: string;
+  conceptExtensionBox: {
+    keyPrinciple: string;
+    realWorldOrNextUnitLink: string;
+  };
+  visualAid?: VisualAidSpec | null;
+  challengeQuestions: ChallengeQuestion[];
   teacherGuide: {
     answers: string[];
     explanations: string[];
@@ -133,7 +213,16 @@ export interface StudentFeedbackRow {
 export interface RemedialPackage {
   fiveMinuteReteachScript: string;
   worksheets: RemedialWorksheet[];
+  enrichmentWorksheet?: EnrichmentWorksheet | null;
   studentFeedbacks: StudentFeedbackRow[];
+}
+
+export interface RetestRoundData {
+  createdAt: number;
+  images: MaskedImageItem[];
+  parsedAnswers: ParsedStudentAnswer[];
+  completedBatchIds: string[];
+  verifiedStats: VerifiedStatsReport | null;
 }
 
 export interface BatchQueueProgress {
@@ -156,7 +245,7 @@ export interface WorksheetSession {
   updatedAt: number;
   step: WorkflowStep;
   examConfig: ExamConfig;
-  globalMaskRect: MaskRect;
+  globalMaskRects: LabeledMaskRect[];
   contrastBoost: number;
   privacyConfirmed: boolean;
   images: MaskedImageItem[];
@@ -164,5 +253,6 @@ export interface WorksheetSession {
   completedBatchIds: string[];
   verifiedStats: VerifiedStatsReport | null;
   remedialPackage: RemedialPackage | null;
+  retestRound?: RetestRoundData | null;
   isDemoMode: boolean;
 }

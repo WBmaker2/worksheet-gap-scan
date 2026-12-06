@@ -10,7 +10,12 @@ import {
   Wand2,
   X,
 } from 'lucide-react';
-import type { ExamConfig, MaskedImageItem, MaskRect } from '../../types/worksheet';
+import type {
+  ExamConfig,
+  ExamQuestionItem,
+  LabeledMaskRect,
+  MaskedImageItem,
+} from '../../types/worksheet';
 import { extractExamDraftFromPhoto } from '../../services/gemini/geminiClient';
 import { assignAnonIds } from '../../services/image/anonymizer';
 import {
@@ -24,7 +29,7 @@ interface ExamSetupStepProps {
   apiKey: string;
   examConfig: ExamConfig;
   images: MaskedImageItem[];
-  globalMaskRect: MaskRect;
+  globalMaskRects: LabeledMaskRect[];
   contrastBoost: number;
   onChangeExamConfig: (next: ExamConfig) => void;
   onAddImages: (newItems: MaskedImageItem[]) => void;
@@ -48,11 +53,37 @@ const GRADE_PRESETS = [
   '고등 2학년',
 ];
 
+function syncExamConfigWithQuestions(
+  base: ExamConfig,
+  questions: ExamQuestionItem[],
+): ExamConfig {
+  const safeQuestions =
+    questions.length > 0
+      ? questions
+      : [
+          {
+            questionId: 'Q1',
+            label: '문항 1',
+            questionText: '',
+            modelAnswer: '',
+            keyCriteria: [],
+          },
+        ];
+  const first = safeQuestions[0];
+  return {
+    ...base,
+    questions: safeQuestions,
+    questionText: first.questionText,
+    modelAnswer: first.modelAnswer,
+    keyCriteria: first.keyCriteria,
+  };
+}
+
 export function ExamSetupStep({
   apiKey,
   examConfig,
   images,
-  globalMaskRect,
+  globalMaskRects,
   contrastBoost,
   onChangeExamConfig,
   onAddImages,
@@ -64,28 +95,89 @@ export function ExamSetupStep({
 }: ExamSetupStepProps) {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const promptPhotoRef = useRef<HTMLInputElement | null>(null);
+  const [activeQIndex, setActiveQIndex] = useState(0);
   const [newCriterion, setNewCriterion] = useState('');
   const [isDragging, setIsDragging] = useState(false);
   const [uploadingCount, setUploadingCount] = useState<number | null>(null);
+  const [heicConvertedCount, setHeicConvertedCount] = useState(0);
   const [uploadError, setUploadError] = useState<string | null>(null);
   const [extractingDraft, setExtractingDraft] = useState(false);
   const [loadingDemo, setLoadingDemo] = useState(false);
 
-  const handleField = <K extends keyof ExamConfig>(key: K, value: ExamConfig[K]) => {
+  const questions =
+    examConfig.questions && examConfig.questions.length > 0
+      ? examConfig.questions
+      : [
+          {
+            questionId: 'Q1',
+            label: '문항 1',
+            questionText: examConfig.questionText,
+            modelAnswer: examConfig.modelAnswer,
+            keyCriteria: examConfig.keyCriteria,
+          },
+        ];
+
+  const safeActiveIdx = Math.min(activeQIndex, questions.length - 1);
+  const activeQuestion = questions[safeActiveIdx];
+
+  const handleMetaField = <K extends 'subject' | 'grade' | 'unitTitle' | 'achievementStandard' | 'deepAnalysis'>(
+    key: K,
+    value: ExamConfig[K],
+  ) => {
     onChangeExamConfig({ ...examConfig, [key]: value });
+  };
+
+  const handleQuestionField = <K extends keyof ExamQuestionItem>(
+    key: K,
+    value: ExamQuestionItem[K],
+  ) => {
+    const nextQuestions = questions.map((q, idx) =>
+      idx === safeActiveIdx ? { ...q, [key]: value } : q,
+    );
+    onChangeExamConfig(syncExamConfigWithQuestions(examConfig, nextQuestions));
+  };
+
+  const handleAddQuestion = () => {
+    if (questions.length >= 4) return;
+    const nextNum = questions.length + 1;
+    const nextQuestions: ExamQuestionItem[] = [
+      ...questions,
+      {
+        questionId: `Q${nextNum}`,
+        label: `문항 ${nextNum}`,
+        questionText: '',
+        modelAnswer: '',
+        keyCriteria: [],
+      },
+    ];
+    onChangeExamConfig(syncExamConfigWithQuestions(examConfig, nextQuestions));
+    setActiveQIndex(nextQuestions.length - 1);
+  };
+
+  const handleRemoveQuestion = (idxToRemove: number) => {
+    if (questions.length <= 1) return;
+    const filtered = questions
+      .filter((_, i) => i !== idxToRemove)
+      .map((q, i) => ({
+        ...q,
+        questionId: `Q${i + 1}`,
+        label: `문항 ${i + 1}`,
+      }));
+    onChangeExamConfig(syncExamConfigWithQuestions(examConfig, filtered));
+    setActiveQIndex(Math.max(0, Math.min(safeActiveIdx, filtered.length - 1)));
   };
 
   const handleAddCriterion = () => {
     const trimmed = newCriterion.trim();
     if (!trimmed) return;
-    handleField('keyCriteria', [...examConfig.keyCriteria, trimmed]);
+    handleQuestionField('keyCriteria', [...activeQuestion.keyCriteria, trimmed]);
     setNewCriterion('');
   };
 
   const handleRemoveCriterion = (idx: number) => {
-    handleField(
+    handleQuestionField(
       'keyCriteria',
-      examConfig.keyCriteria.filter((_, i) => i !== idx),
+      activeQuestion.keyCriteria.filter((_, i) => i !== idx),
     );
   };
 
@@ -102,6 +194,7 @@ export function ExamSetupStep({
         width: number;
         height: number;
       }> = [];
+      let heicCount = 0;
 
       for (const file of files) {
         if (file.type === 'application/pdf' || file.name.toLowerCase().endsWith('.pdf')) {
@@ -114,8 +207,12 @@ export function ExamSetupStep({
               height: page.height,
             });
           }
-        } else if (file.type.startsWith('image/') || /\.(jpe?g|png|webp|heic|heif)$/i.test(file.name)) {
+        } else if (
+          file.type.startsWith('image/') ||
+          /\.(jpe?g|png|webp|heic|heif)$/i.test(file.name)
+        ) {
           const loaded = await readImageFileToDataUrl(file);
+          if (loaded.convertedFromHeic) heicCount += 1;
           preparedSources.push({
             originalName: file.name,
             dataUrl: loaded.dataUrl,
@@ -125,8 +222,12 @@ export function ExamSetupStep({
         }
       }
 
+      if (heicCount > 0) {
+        setHeicConvertedCount((prev) => prev + heicCount);
+      }
+
       if (preparedSources.length === 0) {
-        setUploadError('지원되는 이미지(JPG, PNG, WebP) 또는 PDF 파일이 없습니다.');
+        setUploadError('지원되는 이미지(JPG, PNG, WebP, HEIC) 또는 PDF 파일이 없습니다.');
         return;
       }
 
@@ -142,7 +243,7 @@ export function ExamSetupStep({
         const meta = anonAssigned[i];
         const processed = await processMaskedSheet({
           sourceDataUrl: src.dataUrl,
-          maskRect: globalMaskRect,
+          maskRects: globalMaskRects,
           rotationDeg: 0,
           contrastBoost,
         });
@@ -152,7 +253,7 @@ export function ExamSetupStep({
           sourceDataUrl: src.dataUrl,
           width: src.width,
           height: src.height,
-          customMaskRect: null,
+          customMaskRects: null,
           rotationDeg: 0,
           ...processed,
         });
@@ -201,19 +302,31 @@ export function ExamSetupStep({
       const loaded = await readImageFileToDataUrl(file);
       const base64 = loaded.dataUrl.replace(/^data:image\/jpeg;base64,/, '');
       const draft = await extractExamDraftFromPhoto(apiKey, base64);
-      onChangeExamConfig({
-        ...examConfig,
-        subject: draft.subject || examConfig.subject,
-        grade: draft.grade || examConfig.grade,
-        unitTitle: draft.unitTitle || examConfig.unitTitle,
-        achievementStandard: draft.achievementStandard || examConfig.achievementStandard,
-        questionText: draft.questionText || examConfig.questionText,
-        modelAnswer: draft.modelAnswer || examConfig.modelAnswer,
-        keyCriteria:
-          draft.keyCriteria && draft.keyCriteria.length > 0
-            ? draft.keyCriteria
-            : examConfig.keyCriteria,
-      });
+      const nextQuestions = questions.map((q, idx) =>
+        idx === safeActiveIdx
+          ? {
+              ...q,
+              questionText: draft.questionText || q.questionText,
+              modelAnswer: draft.modelAnswer || q.modelAnswer,
+              keyCriteria:
+                draft.keyCriteria && draft.keyCriteria.length > 0
+                  ? draft.keyCriteria
+                  : q.keyCriteria,
+            }
+          : q,
+      );
+      onChangeExamConfig(
+        syncExamConfigWithQuestions(
+          {
+            ...examConfig,
+            subject: draft.subject || examConfig.subject,
+            grade: draft.grade || examConfig.grade,
+            unitTitle: draft.unitTitle || examConfig.unitTitle,
+            achievementStandard: draft.achievementStandard || examConfig.achievementStandard,
+          },
+          nextQuestions,
+        ),
+      );
     } catch (err) {
       setUploadError(
         err instanceof Error
@@ -235,9 +348,9 @@ export function ExamSetupStep({
   };
 
   const canProceed =
-    examConfig.questionText.trim().length > 0 &&
-    examConfig.modelAnswer.trim().length > 0 &&
-    images.length > 0;
+    questions.every(
+      (q) => q.questionText.trim().length > 0 && q.modelAnswer.trim().length > 0,
+    ) && images.length > 0;
 
   return (
     <div className="space-y-6">
@@ -247,7 +360,7 @@ export function ExamSetupStep({
             평가 기준 설정 및 학생 활동지 사진 업로드
           </h1>
           <p className="mt-0.5 text-xs text-[#4a5562]">
-            원본 파일명은 업로드 즉시 폐기되며 익명 번호(학생 01~35)만 부여됩니다. 다음 단계에서 이름칸을 일괄 가립니다.
+            다문항(1~4문항) 서술형 루브릭과 아이폰 HEIC · PDF 자동 변환을 지원합니다. 파일명은 즉시 폐기되고 익명 번호만 부여됩니다.
           </p>
         </div>
         <button
@@ -261,12 +374,12 @@ export function ExamSetupStep({
           ) : (
             <Sparkles className="h-4 w-4" aria-hidden="true" />
           )}
-          <span>샘플 학급 체험 (초5 분수 12명)</span>
+          <span>샘플 학급 체험 (초5 분수 2문항 · 12명)</span>
         </button>
       </div>
 
       <div className="grid gap-6 lg:grid-cols-12">
-        {/* Left column: Exam Rubric Form */}
+        {/* Left column: Multi-question Exam Rubric Form */}
         <section className="space-y-4 rounded-2xl border border-[#dfdcd3] bg-white p-5 lg:col-span-7">
           <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#efede7] pb-3">
             <h2 className="text-sm font-bold text-[#1c242b]">서술형 문항 및 채점 기준</h2>
@@ -274,7 +387,7 @@ export function ExamSetupStep({
               <input
                 ref={promptPhotoRef}
                 type="file"
-                accept="image/*"
+                accept="image/*,.heic,.heif"
                 onChange={handleExtractFromPromptPhoto}
                 className="hidden"
               />
@@ -303,7 +416,7 @@ export function ExamSetupStep({
                 id="exam-subject"
                 list="subject-presets"
                 value={examConfig.subject}
-                onChange={(e) => handleField('subject', e.target.value)}
+                onChange={(e) => handleMetaField('subject', e.target.value)}
                 placeholder="예: 수학, 과학"
                 className="w-full rounded-lg border border-[#c8c3b6] px-3 py-2 text-sm text-[#1c242b] focus:border-[#0f5c5c] focus:outline-none"
               />
@@ -322,7 +435,7 @@ export function ExamSetupStep({
                 id="exam-grade"
                 list="grade-presets"
                 value={examConfig.grade}
-                onChange={(e) => handleField('grade', e.target.value)}
+                onChange={(e) => handleMetaField('grade', e.target.value)}
                 placeholder="예: 초등 5학년"
                 className="w-full rounded-lg border border-[#c8c3b6] px-3 py-2 text-sm text-[#1c242b] focus:border-[#0f5c5c] focus:outline-none"
               />
@@ -340,7 +453,7 @@ export function ExamSetupStep({
               <input
                 id="exam-unit"
                 value={examConfig.unitTitle}
-                onChange={(e) => handleField('unitTitle', e.target.value)}
+                onChange={(e) => handleMetaField('unitTitle', e.target.value)}
                 placeholder="예: 5. 분수의 덧셈과 뺄셈"
                 className="w-full rounded-lg border border-[#c8c3b6] px-3 py-2 text-sm text-[#1c242b] focus:border-[#0f5c5c] focus:outline-none"
               />
@@ -354,90 +467,143 @@ export function ExamSetupStep({
             <input
               id="exam-standard"
               value={examConfig.achievementStandard}
-              onChange={(e) => handleField('achievementStandard', e.target.value)}
+              onChange={(e) => handleMetaField('achievementStandard', e.target.value)}
               placeholder="예: [6수01-08] 분모가 다른 분수의 덧셈과 뺄셈의 계산 원리를 이해하고..."
               className="w-full rounded-lg border border-[#c8c3b6] px-3 py-2 text-sm text-[#1c242b] focus:border-[#0f5c5c] focus:outline-none"
             />
           </div>
 
-          <div>
-            <label htmlFor="exam-question" className="mb-1 block text-xs font-semibold text-[#1c242b]">
-              서술형 문항 본문 <span className="text-[#be123c]">*</span>
-            </label>
-            <textarea
-              id="exam-question"
-              rows={3}
-              value={examConfig.questionText}
-              onChange={(e) => handleField('questionText', e.target.value)}
-              placeholder="학생들에게 제시한 서술형 문항을 입력하세요. 수식은 $\frac{1}{2}$처럼 입력할 수 있습니다."
-              className="w-full rounded-lg border border-[#c8c3b6] px-3 py-2 text-sm leading-relaxed text-[#1c242b] focus:border-[#0f5c5c] focus:outline-none"
-            />
-            {examConfig.questionText.includes('$') && (
-              <div className="mt-1.5 rounded-lg bg-[#f7f6f2] px-3 py-2 text-xs text-[#334155]">
-                <span className="mr-2 font-semibold text-[#0f5c5c]">수식 미리보기:</span>
-                <MathText text={examConfig.questionText} />
+          {/* Multi-Question Switcher Bar */}
+          <div className="rounded-xl border border-[#dfdcd3] bg-[#faf9f6] p-3.5 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex flex-wrap items-center gap-1.5">
+                {questions.map((q, idx) => {
+                  const isActive = idx === safeActiveIdx;
+                  return (
+                    <div
+                      key={q.questionId}
+                      className={`inline-flex items-center rounded-lg border text-xs font-bold transition-colors ${
+                        isActive
+                          ? 'border-[#0f5c5c] bg-[#0f5c5c] text-white'
+                          : 'border-[#c8c3b6] bg-white text-[#4a5562] hover:bg-[#efede7]'
+                      }`}
+                    >
+                      <button
+                        type="button"
+                        onClick={() => setActiveQIndex(idx)}
+                        className="px-3 py-1.5"
+                      >
+                        {q.label}
+                      </button>
+                      {questions.length > 1 && (
+                        <button
+                          type="button"
+                          onClick={() => handleRemoveQuestion(idx)}
+                          aria-label={`${q.label} 삭제`}
+                          className={`pr-2 pl-0.5 hover:opacity-80 ${
+                            isActive ? 'text-white/80' : 'text-[#6c7682]'
+                          }`}
+                        >
+                          <X className="h-3 w-3" aria-hidden="true" />
+                        </button>
+                      )}
+                    </div>
+                  );
+                })}
               </div>
-            )}
-          </div>
 
-          <div>
-            <label htmlFor="exam-answer" className="mb-1 block text-xs font-semibold text-[#1c242b]">
-              모범답안 <span className="text-[#be123c]">*</span>
-            </label>
-            <textarea
-              id="exam-answer"
-              rows={3}
-              value={examConfig.modelAnswer}
-              onChange={(e) => handleField('modelAnswer', e.target.value)}
-              placeholder="핵심 개념과 풀이 절차가 포함된 모범답안을 입력하세요."
-              className="w-full rounded-lg border border-[#c8c3b6] px-3 py-2 text-sm leading-relaxed text-[#1c242b] focus:border-[#0f5c5c] focus:outline-none"
-            />
-          </div>
-
-          <div>
-            <span className="mb-1.5 block text-xs font-semibold text-[#4a5562]">
-              핵심 평가요소 (루브릭 체크포인트)
-            </span>
-            <div className="space-y-1.5">
-              {examConfig.keyCriteria.map((criterion, idx) => (
-                <div
-                  key={`${criterion}-${idx}`}
-                  className="flex items-center justify-between gap-2 rounded-lg border border-[#efede7] bg-[#f7f6f2] px-3 py-1.5 text-xs text-[#1c242b]"
+              {questions.length < 4 && (
+                <button
+                  type="button"
+                  data-testid="add-question-btn"
+                  onClick={handleAddQuestion}
+                  className="inline-flex items-center gap-1 rounded-lg border border-[#0f5c5c]/40 bg-[#f2f9f8] px-2.5 py-1.5 text-xs font-semibold text-[#0f5c5c] hover:bg-[#e6f2f1]"
                 >
-                  <MathText text={`${idx + 1}. ${criterion}`} />
-                  <button
-                    type="button"
-                    onClick={() => handleRemoveCriterion(idx)}
-                    aria-label={`평가요소 ${idx + 1} 삭제`}
-                    className="rounded p-1 text-[#6c7682] hover:bg-[#ffe4e6] hover:text-[#be123c]"
-                  >
-                    <X className="h-3.5 w-3.5" aria-hidden="true" />
-                  </button>
-                </div>
-              ))}
+                  <Plus className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span>문항 추가 (다문항)</span>
+                </button>
+              )}
             </div>
-            <div className="mt-2 flex gap-2">
-              <input
-                type="text"
-                value={newCriterion}
-                onChange={(e) => setNewCriterion(e.target.value)}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter') {
-                    e.preventDefault();
-                    handleAddCriterion();
-                  }
-                }}
-                placeholder="평가요소 추가 후 Enter (예: 최소공배수로 통분했는가)"
-                className="flex-1 rounded-lg border border-[#c8c3b6] px-3 py-1.5 text-xs text-[#1c242b] focus:border-[#0f5c5c] focus:outline-none"
+
+            <div>
+              <label htmlFor="exam-question" className="mb-1 block text-xs font-semibold text-[#1c242b]">
+                {activeQuestion.label} 본문 <span className="text-[#be123c]">*</span>
+              </label>
+              <textarea
+                id="exam-question"
+                rows={3}
+                value={activeQuestion.questionText}
+                onChange={(e) => handleQuestionField('questionText', e.target.value)}
+                placeholder="학생들에게 제시한 서술형 문항을 입력하세요. 수식은 $\frac{1}{2}$처럼 입력할 수 있습니다."
+                className="w-full rounded-lg border border-[#c8c3b6] bg-white px-3 py-2 text-sm leading-relaxed text-[#1c242b] focus:border-[#0f5c5c] focus:outline-none"
               />
-              <button
-                type="button"
-                onClick={handleAddCriterion}
-                className="inline-flex items-center gap-1 rounded-lg border border-[#c8c3b6] bg-white px-3 py-1.5 text-xs font-semibold text-[#1c242b] hover:bg-[#efede7]"
-              >
-                <Plus className="h-3.5 w-3.5" aria-hidden="true" />
-                <span>추가</span>
-              </button>
+              {activeQuestion.questionText.includes('$') && (
+                <div className="mt-1.5 rounded-lg bg-white px-3 py-2 text-xs text-[#334155]">
+                  <span className="mr-2 font-semibold text-[#0f5c5c]">수식 미리보기:</span>
+                  <MathText text={activeQuestion.questionText} />
+                </div>
+              )}
+            </div>
+
+            <div>
+              <label htmlFor="exam-answer" className="mb-1 block text-xs font-semibold text-[#1c242b]">
+                {activeQuestion.label} 모범답안 <span className="text-[#be123c]">*</span>
+              </label>
+              <textarea
+                id="exam-answer"
+                rows={3}
+                value={activeQuestion.modelAnswer}
+                onChange={(e) => handleQuestionField('modelAnswer', e.target.value)}
+                placeholder="핵심 개념과 풀이 절차가 포함된 모범답안을 입력하세요."
+                className="w-full rounded-lg border border-[#c8c3b6] bg-white px-3 py-2 text-sm leading-relaxed text-[#1c242b] focus:border-[#0f5c5c] focus:outline-none"
+              />
+            </div>
+
+            <div>
+              <span className="mb-1.5 block text-xs font-semibold text-[#4a5562]">
+                {activeQuestion.label} 핵심 평가요소
+              </span>
+              <div className="space-y-1.5">
+                {activeQuestion.keyCriteria.map((criterion, idx) => (
+                  <div
+                    key={`${criterion}-${idx}`}
+                    className="flex items-center justify-between gap-2 rounded-lg border border-[#efede7] bg-white px-3 py-1.5 text-xs text-[#1c242b]"
+                  >
+                    <MathText text={`${idx + 1}. ${criterion}`} />
+                    <button
+                      type="button"
+                      onClick={() => handleRemoveCriterion(idx)}
+                      aria-label={`평가요소 ${idx + 1} 삭제`}
+                      className="rounded p-1 text-[#6c7682] hover:bg-[#ffe4e6] hover:text-[#be123c]"
+                    >
+                      <X className="h-3.5 w-3.5" aria-hidden="true" />
+                    </button>
+                  </div>
+                ))}
+              </div>
+              <div className="mt-2 flex gap-2">
+                <input
+                  type="text"
+                  value={newCriterion}
+                  onChange={(e) => setNewCriterion(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') {
+                      e.preventDefault();
+                      handleAddCriterion();
+                    }
+                  }}
+                  placeholder="평가요소 추가 후 Enter"
+                  className="flex-1 rounded-lg border border-[#c8c3b6] bg-white px-3 py-1.5 text-xs text-[#1c242b] focus:border-[#0f5c5c] focus:outline-none"
+                />
+                <button
+                  type="button"
+                  onClick={handleAddCriterion}
+                  className="inline-flex items-center gap-1 rounded-lg border border-[#c8c3b6] bg-white px-3 py-1.5 text-xs font-semibold text-[#1c242b] hover:bg-[#efede7]"
+                >
+                  <Plus className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span>추가</span>
+                </button>
+              </div>
             </div>
           </div>
 
@@ -453,7 +619,7 @@ export function ExamSetupStep({
             <input
               type="checkbox"
               checked={examConfig.deepAnalysis}
-              onChange={(e) => handleField('deepAnalysis', e.target.checked)}
+              onChange={(e) => handleMetaField('deepAnalysis', e.target.checked)}
               className="h-4 w-4 accent-[#0f5c5c]"
             />
           </label>
@@ -465,7 +631,7 @@ export function ExamSetupStep({
             <div>
               <h2 className="text-sm font-bold text-[#1c242b]">학생 활동지 다건 업로드</h2>
               <p className="text-[11px] text-[#6c7682]">
-                20~35장 일괄 선택 · JPG, PNG, WebP, 다중 페이지 PDF 지원
+                JPG · PNG · WebP · 아이폰 HEIC 자동 변환 · 다중 페이지 PDF 지원
               </p>
             </div>
             {images.length > 0 && (
@@ -484,7 +650,7 @@ export function ExamSetupStep({
             ref={fileInputRef}
             type="file"
             multiple
-            accept="image/*,.pdf"
+            accept="image/*,.heic,.heif,.pdf"
             onChange={handleFileChange}
             className="hidden"
           />
@@ -518,7 +684,7 @@ export function ExamSetupStep({
                   파일 {uploadingCount}건 로컬 전처리 중...
                 </p>
                 <p className="mt-1 text-xs text-[#6c7682]">
-                  EXIF 회전 보정 및 익명 ID 부여를 브라우저 내부에서 수행합니다.
+                  HEIC/PDF 변환, EXIF 회전 보정 및 익명 ID 부여를 로컬에서 처리합니다.
                 </p>
               </>
             ) : (
@@ -528,11 +694,17 @@ export function ExamSetupStep({
                   클릭하거나 활동지 사진들을 여기에 끌어다 놓으세요
                 </p>
                 <p className="mt-1 text-xs text-[#6c7682]">
-                  사진은 외부 서버로 바로 전송되지 않고 로컬 메모리에만 로드됩니다.
+                  아이폰 HEIC 사진도 별도 변환 없이 바로 올릴 수 있습니다.
                 </p>
               </>
             )}
           </div>
+
+          {heicConvertedCount > 0 && (
+            <div className="mt-2.5 rounded-lg border border-[#a7f3d0] bg-[#ecfdf5] px-3 py-1.5 text-xs font-medium text-[#065f46]">
+              아이폰 HEIC 사진 {heicConvertedCount}장을 브라우저 로컬에서 JPEG로 자동 변환했습니다.
+            </div>
+          )}
 
           {uploadError && (
             <div className="mt-3 rounded-lg border border-[#fecdd3] bg-[#fff1f2] px-3 py-2 text-xs text-[#9f1239]">
@@ -604,12 +776,12 @@ export function ExamSetupStep({
               onClick={onNextStep}
               className="flex w-full items-center justify-center gap-2 rounded-xl bg-[#0f5c5c] px-4 py-3 text-sm font-bold text-white transition-colors hover:bg-[#0b4747] disabled:cursor-not-allowed disabled:bg-[#cbd5e1] disabled:text-[#64748b]"
             >
-              <span>2단계: 이름칸 일괄 가림막 스튜디오로 이동</span>
+              <span>2단계: 다중 이름칸 가림막 스튜디오로 이동</span>
               <ArrowRight className="h-4 w-4" aria-hidden="true" />
             </button>
             {!canProceed && (
               <p className="mt-2 text-center text-[11px] text-[#6c7682]">
-                서술형 문항, 모범답안 입력 및 활동지 1장 이상 업로드 시 다음 단계로 이동합니다.
+                모든 문항의 본문·모범답안 입력 및 활동지 1장 이상 업로드 시 이동합니다.
               </p>
             )}
           </div>

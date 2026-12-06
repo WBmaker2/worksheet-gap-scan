@@ -16,6 +16,7 @@ import {
 import type { AnalysisPhase } from '../../hooks/useWorksheetAnalysis';
 import type {
   BatchQueueProgress,
+  ExamQuestionItem,
   MaskedImageItem,
   ParsedStudentAnswer,
   ScoreBand,
@@ -24,6 +25,7 @@ import { MathText } from '../common/MathText';
 import { NativeDialog } from '../common/NativeDialog';
 
 interface AnswerReviewStepProps {
+  questions: ExamQuestionItem[];
   images: MaskedImageItem[];
   parsedAnswers: ParsedStudentAnswer[];
   progress: BatchQueueProgress;
@@ -49,6 +51,7 @@ const SCORE_BAND_OPTIONS: Array<{ value: ScoreBand; label: string; style: string
 ];
 
 export function AnswerReviewStep({
+  questions,
   images,
   parsedAnswers,
   progress,
@@ -64,8 +67,11 @@ export function AnswerReviewStep({
   onRunMisconceptionAnalysis,
 }: AnswerReviewStepProps) {
   const [filter, setFilter] = useState<ReviewFilter>('ALL');
+  const [selectedQuestionId, setSelectedQuestionId] = useState<string>('ALL');
   const [editingId, setEditingId] = useState<string | null>(null);
   const [zoomImageItem, setZoomImageItem] = useState<MaskedImageItem | null>(null);
+
+  const isMultiQuestion = questions.length > 1;
 
   const imageById = useMemo(
     () => new Map(images.map((img) => [img.anonId, img])),
@@ -122,6 +128,11 @@ export function AnswerReviewStep({
               <h1 className="text-lg font-bold text-[#1c242b]">
                 고속 배치 손글씨 파싱 & 교사 검수 그리드
               </h1>
+              {isMultiQuestion && (
+                <span className="rounded-full bg-[#e6f2f1] px-2.5 py-0.5 text-[11px] font-semibold text-[#0f5c5c]">
+                  다문항 ({questions.length}문항 동시 판독)
+                </span>
+              )}
               {progress.concurrencyMode === 'sequential-fallback' && (
                 <span className="rounded-full bg-[#fef3c7] px-2.5 py-0.5 text-[11px] font-semibold text-[#92400e]">
                   429 감지 → 안전 순차 모드 전환
@@ -192,7 +203,7 @@ export function AnswerReviewStep({
         )}
       </section>
 
-      {/* Filter Tabs */}
+      {/* Filter Tabs + Multi-Question Scope Switcher */}
       <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#dfdcd3]">
         <div role="tablist" aria-label="학생 답안 검수 필터" className="flex flex-wrap gap-1">
           {[
@@ -210,9 +221,7 @@ export function AnswerReviewStep({
                 aria-selected={selected}
                 onClick={() => setFilter(tab.id)}
                 className={`px-4 py-2.5 text-xs font-bold tabular-nums transition-colors ${
-                  selected
-                    ? 'text-[#0f5c5c]'
-                    : 'text-[#6c7682] hover:text-[#1c242b]'
+                  selected ? 'text-[#0f5c5c]' : 'text-[#6c7682] hover:text-[#1c242b]'
                 }`}
               >
                 {tab.label}
@@ -221,11 +230,35 @@ export function AnswerReviewStep({
           })}
         </div>
 
-        {counts.lowCheck > 0 && (
-          <span className="inline-flex items-center gap-1.5 pb-2 text-xs font-medium text-[#b45309]">
-            <AlertTriangle className="h-3.5 w-3.5" aria-hidden="true" />
-            난독 의심 답안 {counts.lowCheck}건은 [정밀 확대 재인식]으로 다시 판독할 수 있습니다.
-          </span>
+        {isMultiQuestion && (
+          <div className="flex flex-wrap items-center gap-1 pb-2">
+            <span className="mr-1 text-[11px] font-semibold text-[#6c7682]">문항 보기:</span>
+            <button
+              type="button"
+              onClick={() => setSelectedQuestionId('ALL')}
+              className={`rounded-lg px-2.5 py-1 text-[11px] font-bold ${
+                selectedQuestionId === 'ALL'
+                  ? 'bg-[#0f5c5c] text-white'
+                  : 'border border-[#dfdcd3] bg-white text-[#4a5562] hover:bg-[#f7f6f2]'
+              }`}
+            >
+              전체 문항
+            </button>
+            {questions.map((q) => (
+              <button
+                key={q.questionId}
+                type="button"
+                onClick={() => setSelectedQuestionId(q.questionId)}
+                className={`rounded-lg px-2.5 py-1 text-[11px] font-bold ${
+                  selectedQuestionId === q.questionId
+                    ? 'bg-[#0f5c5c] text-white'
+                    : 'border border-[#dfdcd3] bg-white text-[#4a5562] hover:bg-[#f7f6f2]'
+                }`}
+              >
+                {q.label}
+              </button>
+            ))}
+          </div>
         )}
       </div>
 
@@ -253,15 +286,19 @@ export function AnswerReviewStep({
             const isEditing = editingId === ans.anonId;
             const isZooming = reReadingId === ans.anonId;
             const note = reReadNoteById[ans.anonId];
+            const visibleQuestionResults =
+              isMultiQuestion && ans.questionResults
+                ? selectedQuestionId === 'ALL'
+                  ? ans.questionResults
+                  : ans.questionResults.filter((qr) => qr.questionId === selectedQuestionId)
+                : [];
 
             return (
               <article
                 key={ans.anonId}
                 data-testid={`review-card-${ans.anonId}`}
                 className={`grid gap-4 rounded-2xl border p-4 transition-colors md:grid-cols-12 ${
-                  isLow
-                    ? 'border-[#f59e0b] bg-[#fffbeb]/70'
-                    : 'border-[#dfdcd3] bg-white'
+                  isLow ? 'border-[#f59e0b] bg-[#fffbeb]/70' : 'border-[#dfdcd3] bg-white'
                 }`}
               >
                 {/* Left: Masked Student Image */}
@@ -272,7 +309,7 @@ export function AnswerReviewStep({
                         <img
                           src={sheet.maskedDataUrl}
                           alt={`${ans.anonId} 마스킹 활동지`}
-                          className="aspect-[4/3] w-full cursor-zoom-in object-contain bg-white"
+                          className="aspect-[4/3] w-full cursor-zoom-in bg-white object-contain"
                           onClick={() => setZoomImageItem(sheet)}
                         />
                         <button
@@ -319,7 +356,6 @@ export function AnswerReviewStep({
                         )}
                       </div>
 
-                      {/* ScoreBand inline buttons */}
                       <div className="flex flex-wrap gap-1">
                         {SCORE_BAND_OPTIONS.map((opt) => {
                           const active = ans.scoreBand === opt.value;
@@ -424,16 +460,53 @@ export function AnswerReviewStep({
                       </div>
                     ) : (
                       <div className="space-y-2 rounded-xl border border-[#efede7] bg-[#faf9f6] p-3.5">
-                        <div className="text-sm leading-relaxed text-[#1c242b]">
-                          <MathText text={ans.transcribedText || '(인식된 내용 없음)'} />
-                        </div>
+                        {visibleQuestionResults.length > 0 ? (
+                          <div className="space-y-2">
+                            {visibleQuestionResults.map((qr) => {
+                              const qMeta = questions.find((q) => q.questionId === qr.questionId);
+                              const badge =
+                                SCORE_BAND_OPTIONS.find((o) => o.value === qr.scoreBand) ??
+                                SCORE_BAND_OPTIONS[2];
+                              return (
+                                <div
+                                  key={qr.questionId}
+                                  className="rounded-lg border border-[#e5e2d9] bg-white p-2.5 text-xs"
+                                >
+                                  <div className="mb-1 flex items-center justify-between gap-2">
+                                    <span className="font-bold text-[#0f5c5c]">
+                                      {qMeta?.label ?? qr.questionId}
+                                    </span>
+                                    <span
+                                      className={`rounded-md border px-2 py-0.5 text-[10px] font-bold ${badge.style}`}
+                                    >
+                                      {badge.label}
+                                    </span>
+                                  </div>
+                                  <div className="text-[#1c242b]">
+                                    <MathText text={qr.transcribedText} />
+                                  </div>
+                                  {qr.initialErrorMemo && (
+                                    <p className="mt-1 text-[11px] text-[#9f1239]">
+                                      오류 메모: <MathText text={qr.initialErrorMemo} />
+                                    </p>
+                                  )}
+                                </div>
+                              );
+                            })}
+                          </div>
+                        ) : (
+                          <div className="text-sm leading-relaxed text-[#1c242b]">
+                            <MathText text={ans.transcribedText || '(인식된 내용 없음)'} />
+                          </div>
+                        )}
+
                         {ans.diagramSummary && (
                           <p className="text-xs text-[#4a5562]">
                             <strong className="font-semibold text-[#0f5c5c]">도식 묘사:</strong>{' '}
                             {ans.diagramSummary}
                           </p>
                         )}
-                        {ans.initialErrorMemo && (
+                        {!isMultiQuestion && ans.initialErrorMemo && (
                           <p className="text-xs text-[#9f1239]">
                             <strong className="font-semibold">오류 메모:</strong>{' '}
                             <MathText text={ans.initialErrorMemo} />
@@ -514,19 +587,19 @@ export function AnswerReviewStep({
               <span>
                 {analysisPhase === 'clustering'
                   ? 'Stage 2: 오개념 군집화 & Code Execution 통계 검산 중...'
-                  : 'Stage 3: 유형별 맞춤 보충학습지 & 세특 메모 생성 중...'}
+                  : 'Stage 3: 보충·심화 학습지, 개념 도식 & 세특 메모 생성 중...'}
               </span>
             </>
           ) : (
             <>
               <Sparkles className="h-4 w-4" aria-hidden="true" />
-              <span>오개념 군집화 & 보충학습지 생성 ({parsedAnswers.length}명 확정)</span>
+              <span>오개념 군집화 & 맞춤·심화 학습지 생성 ({parsedAnswers.length}명 확정)</span>
             </>
           )}
         </button>
       </div>
 
-      {/* Native <dialog> Lightbox for Enlarged Masked Sheet */}
+      {/* Native <dialog> Lightbox */}
       <NativeDialog
         open={zoomImageItem !== null}
         onClose={() => setZoomImageItem(null)}

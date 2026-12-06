@@ -9,6 +9,14 @@ import { escapeXml, splitParagraphLines } from '../xmlEscape';
 // A4 usable content width: 59528 - (2 * 5669) = 48190 HWPUNIT (~170mm)
 export const A4_CONTENT_WIDTH = 48190;
 
+export interface EmbeddedPictureSpec {
+  binaryItemId: string;
+  widthPx: number;
+  heightPx: number;
+  title?: string;
+  caption?: string;
+}
+
 export class OwpmlIdCounter {
   private current = 1000;
   next(): number {
@@ -57,6 +65,58 @@ export function buildParagraphXml(
       return `<hp:p id="${ids.next()}" paraPrIDRef="${paraPrId}" styleIDRef="0" pageBreak="${pb}" columnBreak="0" merged="0">${runs}</hp:p>`;
     })
     .join('\n');
+}
+
+/**
+ * Builds an OWPML <hp:pic> paragraph referencing BinData/<binaryItemId>.png.
+ */
+export function buildPictureParagraphXml(
+  pic: EmbeddedPictureSpec,
+  ids: OwpmlIdCounter,
+): string {
+  const picId = ids.next();
+  const instId = ids.next();
+  const safeW = Math.max(1, pic.widthPx);
+  const safeH = Math.max(1, pic.heightPx);
+  const targetW = Math.round(A4_CONTENT_WIDTH * 0.88);
+  const targetH = Math.max(4000, Math.round((targetW * safeH) / safeW));
+  const dimW = safeW * 75;
+  const dimH = safeH * 75;
+
+  const picParagraph = `<hp:p id="${ids.next()}" paraPrIDRef="1" styleIDRef="0" pageBreak="0" columnBreak="0" merged="0">
+    <hp:run charPrIDRef="0">
+      <hp:pic id="${picId}" zOrder="0" numberingType="PICTURE" textWrap="TOP_AND_BOTTOM" textFlow="BOTH_SIDES" lock="0" dropcapstyle="None" href="" groupLevel="0" instid="${instId}" reverse="0">
+        <hp:offset x="0" y="0"/>
+        <hp:orgSz width="${targetW}" height="${targetH}"/>
+        <hp:curSz width="${targetW}" height="${targetH}"/>
+        <hp:flip horizontal="0" vertical="0"/>
+        <hp:rotationInfo angle="0" centerX="${Math.round(targetW / 2)}" centerY="${Math.round(targetH / 2)}" rotateimage="1"/>
+        <hp:renderingInfo>
+          <hc:transMatrix e1="1" e2="0" e3="0" e4="0" e5="1" e6="0"/>
+          <hc:scaMatrix e1="1" e2="0" e3="0" e4="0" e5="1" e6="0"/>
+          <hc:rotMatrix e1="1" e2="0" e3="0" e4="0" e5="1" e6="0"/>
+        </hp:renderingInfo>
+        <hp:imgRect>
+          <hc:pt0 x="0" y="0"/>
+          <hc:pt1 x="${targetW}" y="0"/>
+          <hc:pt2 x="${targetW}" y="${targetH}"/>
+          <hc:pt3 x="0" y="${targetH}"/>
+        </hp:imgRect>
+        <hp:imgClip left="0" right="${dimW}" top="0" bottom="${dimH}"/>
+        <hp:inMargin left="0" right="0" top="0" bottom="0"/>
+        <hp:imgDim dimwidth="${dimW}" dimheight="${dimH}"/>
+        <hc:img binaryItemIDRef="${escapeXml(pic.binaryItemId)}" bright="0" contrast="0" effect="REAL_PIC" alpha="0"/>
+        <hp:sz width="${targetW}" widthRelTo="ABSOLUTE" height="${targetH}" heightRelTo="ABSOLUTE" protect="0"/>
+        <hp:pos treatAsChar="1" affectLSpacing="0" flowWithText="1" allowOverlap="0" holdAnchorAndSO="0" vertRelTo="PARA" horzRelTo="COLUMN" vertAlign="TOP" horzAlign="CENTER" vertOffset="0" horzOffset="0"/>
+        <hp:outMargin left="0" right="0" top="120" bottom="160"/>
+      </hp:pic>
+    </hp:run>
+  </hp:p>`;
+
+  if (pic.caption) {
+    return `${picParagraph}\n${buildParagraphXml(pic.caption, ids, { paraPrId: 1, charPrId: 4 })}`;
+  }
+  return picParagraph;
 }
 
 export interface TableCellSpec {
@@ -133,13 +193,35 @@ ${bodyXml}
 </hs:sec>`;
 }
 
+export function buildStudentInfoTableXml(ids: OwpmlIdCounter): string {
+  const labelW = 5500;
+  const valueW = 6547;
+  return buildTableXml(
+    [
+      [
+        { width: labelW, height: 1500, borderFillId: 3, contentXml: buildParagraphXml('학년', ids, { paraPrId: 1, charPrId: 7 }) },
+        { width: valueW, height: 1500, borderFillId: 2, contentXml: buildParagraphXml('', ids, { paraPrId: 1, charPrId: 0 }) },
+        { width: labelW, height: 1500, borderFillId: 3, contentXml: buildParagraphXml('반', ids, { paraPrId: 1, charPrId: 7 }) },
+        { width: valueW, height: 1500, borderFillId: 2, contentXml: buildParagraphXml('', ids, { paraPrId: 1, charPrId: 0 }) },
+        { width: labelW, height: 1500, borderFillId: 3, contentXml: buildParagraphXml('번호', ids, { paraPrId: 1, charPrId: 7 }) },
+        { width: valueW, height: 1500, borderFillId: 2, contentXml: buildParagraphXml('', ids, { paraPrId: 1, charPrId: 0 }) },
+        { width: labelW, height: 1500, borderFillId: 3, contentXml: buildParagraphXml('이름', ids, { paraPrId: 1, charPrId: 7 }) },
+        { width: A4_CONTENT_WIDTH - labelW * 4 - valueW * 3, height: 1500, borderFillId: 2, contentXml: buildParagraphXml('', ids, { paraPrId: 1, charPrId: 0 }) },
+      ],
+    ],
+    ids,
+  );
+}
+
 /**
- * Builds Contents/section0.xml for a student remedial worksheet (.hwpx).
+ * Builds Contents/section0.xml for a student remedial worksheet (.hwpx),
+ * optionally embedding a visual aid diagram via <hp:pic>.
  */
 export function buildStudentWorksheetSectionXml(
   examConfig: ExamConfig,
   cluster: MisconceptionCluster,
   worksheet: RemedialWorksheet,
+  embeddedVisualAid?: EmbeddedPictureSpec | null,
 ): string {
   const ids = new OwpmlIdCounter();
   const blocks: string[] = [];
@@ -168,28 +250,10 @@ export function buildStudentWorksheetSectionXml(
     ),
   );
 
-  // 2. Student Info Table (학년 / 반 / 번호 / 이름)
-  const labelW = 5500;
-  const valueW = 6547;
-  blocks.push(
-    buildTableXml(
-      [
-        [
-          { width: labelW, height: 1500, borderFillId: 3, contentXml: buildParagraphXml('학년', ids, { paraPrId: 1, charPrId: 7 }) },
-          { width: valueW, height: 1500, borderFillId: 2, contentXml: buildParagraphXml('', ids, { paraPrId: 1, charPrId: 0 }) },
-          { width: labelW, height: 1500, borderFillId: 3, contentXml: buildParagraphXml('반', ids, { paraPrId: 1, charPrId: 7 }) },
-          { width: valueW, height: 1500, borderFillId: 2, contentXml: buildParagraphXml('', ids, { paraPrId: 1, charPrId: 0 }) },
-          { width: labelW, height: 1500, borderFillId: 3, contentXml: buildParagraphXml('번호', ids, { paraPrId: 1, charPrId: 7 }) },
-          { width: valueW, height: 1500, borderFillId: 2, contentXml: buildParagraphXml('', ids, { paraPrId: 1, charPrId: 0 }) },
-          { width: labelW, height: 1500, borderFillId: 3, contentXml: buildParagraphXml('이름', ids, { paraPrId: 1, charPrId: 7 }) },
-          { width: A4_CONTENT_WIDTH - labelW * 4 - valueW * 3, height: 1500, borderFillId: 2, contentXml: buildParagraphXml('', ids, { paraPrId: 1, charPrId: 0 }) },
-        ],
-      ],
-      ids,
-    ),
-  );
+  // 2. Student Info Table
+  blocks.push(buildStudentInfoTableXml(ids));
 
-  // 3. Common Trap Comparison Box (잘못된 생각 vs 올바른 생각)
+  // 3. Common Trap Comparison Box
   blocks.push(
     buildParagraphXml('1. 이런 착각을 조심해요!', ids, { paraPrId: 2, charPrId: 3 }),
   );
@@ -230,7 +294,20 @@ export function buildStudentWorksheetSectionXml(
     ),
   );
 
-  // 4. Scaffolding Questions with Answer Space Boxes
+  // 3.5 Optional Embedded Visual Aid Diagram (<hp:pic>)
+  if (embeddedVisualAid) {
+    blocks.push(buildPictureParagraphXml(embeddedVisualAid, ids));
+  } else if (worksheet.visualAid?.title) {
+    blocks.push(
+      buildParagraphXml(
+        `[개념 도식 참고] ${worksheet.visualAid.title}${worksheet.visualAid.caption ? ` — ${worksheet.visualAid.caption}` : ''}`,
+        ids,
+        { paraPrId: 0, charPrId: 4 },
+      ),
+    );
+  }
+
+  // 4. Scaffolding Questions
   blocks.push(
     buildParagraphXml('2. 단계별 개념 다지기 (차근차근 풀어 보기)', ids, { paraPrId: 2, charPrId: 3 }),
   );
@@ -261,7 +338,7 @@ export function buildStudentWorksheetSectionXml(
     );
   }
 
-  // 5. Check Questions with Answer Space Boxes
+  // 5. Check Questions
   blocks.push(
     buildParagraphXml('3. 스스로 확인 문제', ids, { paraPrId: 2, charPrId: 3 }),
   );

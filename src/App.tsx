@@ -1,11 +1,13 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { BarChart3, ClipboardList, FileText } from 'lucide-react';
+import { BarChart3, ClipboardList, FileText, TrendingUp } from 'lucide-react';
 import { ApiKeyModal } from './components/ApiKeyModal';
 import { HeaderBar } from './components/HeaderBar';
 import { SessionHistoryModal } from './components/SessionHistoryModal';
 import { StepIndicator } from './components/StepIndicator';
+import { ClassroomPresentationModal } from './components/dashboard/ClassroomPresentationModal';
 import { MisconceptionChartTab } from './components/dashboard/MisconceptionChartTab';
 import { RemedialWorksheetTab } from './components/dashboard/RemedialWorksheetTab';
+import { RetestComparisonTab } from './components/dashboard/RetestComparisonTab';
 import { StudentFeedbackTab } from './components/dashboard/StudentFeedbackTab';
 import { PrivacyMaskingStep } from './components/masking/PrivacyMaskingStep';
 import { AnswerReviewStep } from './components/review/AnswerReviewStep';
@@ -17,22 +19,26 @@ import {
   generateDemoMaskedSheets,
 } from './services/demo/sampleClassData';
 import { clearLocalFilenameLookup } from './services/image/anonymizer';
-import { MASK_PRESETS } from './services/image/imagePrivacyProcessor';
+import { MULTI_MASK_PRESETS } from './services/image/imagePrivacyProcessor';
+import { computeRetestComparison } from './services/stats/retestDiffCalculator';
 import {
   clearStoredApiKey,
   deleteSession,
   listSessions,
   loadStoredApiKey,
+  normalizeSession,
   saveSession,
   saveStoredApiKey,
 } from './services/storage/sessionDb';
 import type {
+  EnrichmentWorksheet,
   ExamConfig,
+  LabeledMaskRect,
   MaskedImageItem,
-  MaskRect,
   ParsedStudentAnswer,
   RemedialPackage,
   RemedialWorksheet,
+  RetestRoundData,
   StudentFeedbackRow,
   VerifiedStatsReport,
   WorkflowStep,
@@ -47,6 +53,15 @@ const EMPTY_EXAM_CONFIG: ExamConfig = {
   questionText: '',
   modelAnswer: '',
   keyCriteria: [],
+  questions: [
+    {
+      questionId: 'Q1',
+      label: '문항 1',
+      questionText: '',
+      modelAnswer: '',
+      keyCriteria: [],
+    },
+  ],
   deepAnalysis: false,
 };
 
@@ -58,8 +73,12 @@ function createEmptySession(): WorksheetSession {
     createdAt: now,
     updatedAt: now,
     step: 1,
-    examConfig: { ...EMPTY_EXAM_CONFIG, keyCriteria: [] },
-    globalMaskRect: { ...MASK_PRESETS['top-right'].rect },
+    examConfig: {
+      ...EMPTY_EXAM_CONFIG,
+      keyCriteria: [],
+      questions: EMPTY_EXAM_CONFIG.questions.map((q) => ({ ...q, keyCriteria: [] })),
+    },
+    globalMaskRects: MULTI_MASK_PRESETS['top-right'].rects.map((r) => ({ ...r })),
     contrastBoost: 20,
     privacyConfirmed: false,
     images: [],
@@ -67,16 +86,18 @@ function createEmptySession(): WorksheetSession {
     completedBatchIds: [],
     verifiedStats: null,
     remedialPackage: null,
+    retestRound: null,
     isDemoMode: false,
   };
 }
 
-type DashboardTabId = 'report' | 'worksheet' | 'feedback';
+type DashboardTabId = 'report' | 'worksheet' | 'feedback' | 'retest';
 
 export function App() {
   const [apiKey, setApiKey] = useState<string>(() => loadStoredApiKey());
   const [apiKeyModalOpen, setApiKeyModalOpen] = useState(false);
   const [sessionsModalOpen, setSessionsModalOpen] = useState(false);
+  const [tvModalOpen, setTvModalOpen] = useState(false);
   const [savedSessions, setSavedSessions] = useState<WorksheetSession[]>([]);
   const [session, setSession] = useState<WorksheetSession>(() => createEmptySession());
   const [dashboardTab, setDashboardTab] = useState<DashboardTabId>('report');
@@ -132,7 +153,11 @@ export function App() {
   const handleSaveApiKey = (nextKey: string) => {
     saveStoredApiKey(nextKey);
     setApiKey(nextKey);
-    showToast(nextKey ? 'Gemini API 키가 로컬 브라우저에 저장되었습니다.' : 'API 키가 해제되었습니다.');
+    showToast(
+      nextKey
+        ? 'Gemini API 키가 로컬 브라우저에 저장되었습니다.'
+        : 'API 키가 해제되었습니다.',
+    );
   };
 
   const handleClearApiKey = () => {
@@ -192,18 +217,33 @@ export function App() {
     return 1;
   }, [session]);
 
+  const retestComparison = useMemo(() => {
+    if (!session.verifiedStats || !session.retestRound?.verifiedStats) return null;
+    return computeRetestComparison(
+      session.verifiedStats,
+      session.retestRound.verifiedStats,
+    );
+  }, [session.verifiedStats, session.retestRound]);
+
   const handleLoadDemoClass = async () => {
     clearLocalFilenameLookup();
     const demoImages = await generateDemoMaskedSheets();
     const now = Date.now();
     setSession({
       id: `demo-${now}`,
-      title: '수학 · 5. 분수의 덧셈과 뺄셈 (샘플 12명)',
+      title: '수학 · 5. 분수의 덧셈과 뺄셈 (샘플 2문항 · 12명)',
       createdAt: now,
       updatedAt: now,
       step: 2,
-      examConfig: { ...DEMO_EXAM_CONFIG, keyCriteria: [...DEMO_EXAM_CONFIG.keyCriteria] },
-      globalMaskRect: { ...MASK_PRESETS['top-right'].rect },
+      examConfig: {
+        ...DEMO_EXAM_CONFIG,
+        keyCriteria: [...DEMO_EXAM_CONFIG.keyCriteria],
+        questions: DEMO_EXAM_CONFIG.questions.map((q) => ({
+          ...q,
+          keyCriteria: [...q.keyCriteria],
+        })),
+      },
+      globalMaskRects: MULTI_MASK_PRESETS['top-right'].rects.map((r) => ({ ...r })),
       contrastBoost: 20,
       privacyConfirmed: false,
       images: demoImages,
@@ -211,9 +251,12 @@ export function App() {
       completedBatchIds: [],
       verifiedStats: null,
       remedialPackage: null,
+      retestRound: null,
       isDemoMode: true,
     });
-    showToast('초5 수학 분수 덧셈 샘플 학급(12명)을 불러왔습니다. 이름칸 가림막을 확인해 보세요.');
+    showToast(
+      '초5 수학 2문항 샘플 학급(12명)을 불러왔습니다. 상단 이름칸과 하단 서명 다중 가림막을 확인해 보세요.',
+    );
   };
 
   const handleStartParsingFromStep2 = () => {
@@ -265,6 +308,19 @@ export function App() {
     });
   };
 
+  const handleUpdateEnrichmentWorksheet = (updatedEnrich: EnrichmentWorksheet) => {
+    setSession((prev) => {
+      if (!prev.remedialPackage) return prev;
+      return {
+        ...prev,
+        remedialPackage: {
+          ...prev.remedialPackage,
+          enrichmentWorksheet: updatedEnrich,
+        },
+      };
+    });
+  };
+
   const handleUpdateFeedback = (updatedRow: StudentFeedbackRow) => {
     setSession((prev) => {
       if (!prev.remedialPackage) return prev;
@@ -280,11 +336,20 @@ export function App() {
     });
   };
 
+  const handleSaveRetestRound = (round: RetestRoundData) => {
+    setSession((prev) => ({
+      ...prev,
+      retestRound: round,
+    }));
+    showToast('사후 재평가 비교 결과가 반영되었습니다.');
+  };
+
   const handleLoadSession = (loaded: WorksheetSession) => {
-    setSession(loaded);
-    setSelectedClusterId(loaded.verifiedStats?.clusters[0]?.clusterId ?? '');
+    const normalized = normalizeSession(loaded);
+    setSession(normalized);
+    setSelectedClusterId(normalized.verifiedStats?.clusters[0]?.clusterId ?? '');
     setDashboardTab('report');
-    showToast(`'${loaded.title}' 세션을 불러왔습니다.`);
+    showToast(`'${normalized.title}' 세션을 불러왔습니다.`);
   };
 
   const handleDeleteSession = async (id: string) => {
@@ -303,7 +368,7 @@ export function App() {
   };
 
   const handleStep4KeyNav = (key: string) => {
-    const order: DashboardTabId[] = ['report', 'worksheet', 'feedback'];
+    const order: DashboardTabId[] = ['report', 'worksheet', 'feedback', 'retest'];
     const idx = order.indexOf(dashboardTab);
     if (key === 'ArrowRight') {
       setDashboardTab(order[(idx + 1) % order.length]);
@@ -348,7 +413,7 @@ export function App() {
             apiKey={apiKey}
             examConfig={session.examConfig}
             images={session.images}
-            globalMaskRect={session.globalMaskRect}
+            globalMaskRects={session.globalMaskRects}
             contrastBoost={session.contrastBoost}
             onChangeExamConfig={(nextConfig) =>
               setSession((prev) => ({ ...prev, examConfig: nextConfig }))
@@ -389,13 +454,13 @@ export function App() {
         {session.step === 2 && (
           <PrivacyMaskingStep
             images={session.images}
-            globalMaskRect={session.globalMaskRect}
+            globalMaskRects={session.globalMaskRects}
             contrastBoost={session.contrastBoost}
             privacyConfirmed={session.privacyConfirmed}
             hasApiKey={Boolean(apiKey.trim())}
             isDemoMode={session.isDemoMode}
-            onUpdateGlobalMask={(rect: MaskRect) =>
-              setSession((prev) => ({ ...prev, globalMaskRect: rect }))
+            onUpdateGlobalMasks={(rects: LabeledMaskRect[]) =>
+              setSession((prev) => ({ ...prev, globalMaskRects: rects }))
             }
             onUpdateContrastBoost={(boost: number) =>
               setSession((prev) => ({ ...prev, contrastBoost: boost }))
@@ -414,6 +479,7 @@ export function App() {
 
         {session.step === 3 && (
           <AnswerReviewStep
+            questions={session.examConfig.questions}
             images={session.images}
             parsedAnswers={session.parsedAnswers}
             progress={batchParser.progress}
@@ -432,7 +498,7 @@ export function App() {
 
         {session.step === 4 && session.verifiedStats && session.remedialPackage && (
           <div className="space-y-5">
-            {/* Step 4 Main 3-Tab Navigation */}
+            {/* Step 4 Main 4-Tab Navigation */}
             <div className="no-print flex flex-wrap items-center justify-between gap-3 border-b border-[#dfdcd3]">
               <div
                 role="tablist"
@@ -442,8 +508,9 @@ export function App() {
               >
                 {[
                   { id: 'report' as const, label: '학급 오개념 분석 리포트', icon: BarChart3 },
-                  { id: 'worksheet' as const, label: '유형별 맞춤 보충학습지 스튜디오', icon: FileText },
-                  { id: 'feedback' as const, label: '학생 번호별 피드백 & 세특 메모', icon: ClipboardList },
+                  { id: 'worksheet' as const, label: '맞춤·심화 학습지 스튜디오', icon: FileText },
+                  { id: 'feedback' as const, label: '학생별 피드백 & 세특 메모', icon: ClipboardList },
+                  { id: 'retest' as const, label: '사후 재평가 비교', icon: TrendingUp },
                 ].map((tab) => {
                   const Icon = tab.icon;
                   const selected = dashboardTab === tab.id;
@@ -463,6 +530,11 @@ export function App() {
                     >
                       <Icon className="h-4 w-4" aria-hidden="true" />
                       <span>{tab.label}</span>
+                      {tab.id === 'retest' && session.retestRound?.verifiedStats && (
+                        <span className="rounded-full bg-[#d1fae5] px-1.5 py-0.5 text-[10px] font-bold text-[#065f46]">
+                          완료
+                        </span>
+                      )}
                     </button>
                   );
                 })}
@@ -487,6 +559,7 @@ export function App() {
                     setSelectedClusterId(clusterId);
                     setDashboardTab('worksheet');
                   }}
+                  onOpenPresentationMode={() => setTvModalOpen(true)}
                 />
               </div>
             )}
@@ -497,9 +570,11 @@ export function App() {
                   examConfig={session.examConfig}
                   verifiedStats={session.verifiedStats as VerifiedStatsReport}
                   remedialPackage={session.remedialPackage as RemedialPackage}
+                  retestComparison={retestComparison}
                   selectedClusterId={selectedClusterId}
                   onSelectClusterId={setSelectedClusterId}
                   onUpdateWorksheet={handleUpdateWorksheet}
+                  onUpdateEnrichmentWorksheet={handleUpdateEnrichmentWorksheet}
                 />
               </div>
             )}
@@ -514,6 +589,32 @@ export function App() {
                 />
               </div>
             )}
+
+            {dashboardTab === 'retest' && (
+              <div role="tabpanel" aria-labelledby="dashboard-tab-retest">
+                <RetestComparisonTab
+                  apiKey={apiKey}
+                  isDemoMode={session.isDemoMode}
+                  examConfig={session.examConfig}
+                  globalMaskRects={session.globalMaskRects}
+                  contrastBoost={session.contrastBoost}
+                  baselineImages={session.images}
+                  baselineAnswers={session.parsedAnswers}
+                  baselineStats={session.verifiedStats as VerifiedStatsReport}
+                  retestRound={session.retestRound ?? null}
+                  onSaveRetestRound={handleSaveRetestRound}
+                  onOpenApiKeyModal={() => setApiKeyModalOpen(true)}
+                />
+              </div>
+            )}
+
+            <ClassroomPresentationModal
+              open={tvModalOpen}
+              examConfig={session.examConfig}
+              verifiedStats={session.verifiedStats as VerifiedStatsReport}
+              remedialPackage={session.remedialPackage as RemedialPackage}
+              onClose={() => setTvModalOpen(false)}
+            />
           </div>
         )}
       </main>

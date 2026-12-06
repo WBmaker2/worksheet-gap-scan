@@ -3,6 +3,7 @@ import type {
   RemedialPackage,
   VerifiedStatsReport,
 } from '../../../types/worksheet';
+import type { RetestComparisonReport } from '../../stats/retestDiffCalculator';
 import {
   A4_CONTENT_WIDTH,
   buildParagraphXml,
@@ -13,12 +14,14 @@ import {
 
 /**
  * Builds Contents/section0.xml for the teacher misconception analysis report,
- * 5-minute reteach script, and answer/explanation guide (.hwpx).
+ * 5-minute reteach script, answer/explanation guide (including enrichment),
+ * and optional pre/post retest comparison appendix (.hwpx).
  */
 export function buildTeacherReportSectionXml(
   examConfig: ExamConfig,
   verifiedStats: VerifiedStatsReport,
   remedialPackage: RemedialPackage,
+  retestComparison?: RetestComparisonReport | null,
 ): string {
   const ids = new OwpmlIdCounter();
   const blocks: string[] = [];
@@ -51,7 +54,7 @@ export function buildTeacherReportSectionXml(
     ),
   );
 
-  // 2. Exam Overview & Class Score Band Summary Table
+  // 2. Class Score Band Summary Table
   blocks.push(
     buildParagraphXml('1. 학급 성취 현황 요약', ids, { paraPrId: 2, charPrId: 3 }),
   );
@@ -144,7 +147,11 @@ export function buildTeacherReportSectionXml(
         width: col2,
         height: 3600,
         borderFillId: 2,
-        contentXml: buildParagraphXml(cluster.title, ids, { paraPrId: 3, charPrId: 1 }),
+        contentXml: buildParagraphXml(
+          cluster.questionLabel ? `[${cluster.questionLabel}] ${cluster.title}` : cluster.title,
+          ids,
+          { paraPrId: 3, charPrId: 1 },
+        ),
       },
       {
         width: col3,
@@ -197,25 +204,68 @@ export function buildTeacherReportSectionXml(
     ),
   );
 
-  // 5. Page Break -> Teacher Answers & Explanations per Remedial Worksheet
+  // Optional Retest Pre/Post Growth Appendix
+  if (retestComparison) {
+    blocks.push(
+      buildParagraphXml('3-2. 사후 재평가 오개념 해소율 비교 결과', ids, {
+        paraPrId: 2,
+        charPrId: 3,
+      }),
+    );
+    const deltaSign = retestComparison.correctRateDeltaPp >= 0 ? '+' : '';
+    blocks.push(
+      buildParagraphXml(
+        `학급 정답률 변화: 사전 ${retestComparison.preCorrectRate}% → 사후 ${retestComparison.postCorrectRate}% (${deltaSign}${retestComparison.correctRateDeltaPp}%p)`,
+        ids,
+        { paraPrId: 0, charPrId: 6 },
+      ),
+    );
+    const rCol1 = 18000;
+    const rCol2 = 8500;
+    const rCol3 = 8500;
+    const rCol4 = A4_CONTENT_WIDTH - rCol1 - rCol2 - rCol3;
+    blocks.push(
+      buildTableXml(
+        [
+          [
+            { width: rCol1, height: 1400, borderFillId: 3, contentXml: buildParagraphXml('오개념 유형', ids, { paraPrId: 1, charPrId: 7 }) },
+            { width: rCol2, height: 1400, borderFillId: 3, contentXml: buildParagraphXml('사전 비율', ids, { paraPrId: 1, charPrId: 7 }) },
+            { width: rCol3, height: 1400, borderFillId: 3, contentXml: buildParagraphXml('사후 비율', ids, { paraPrId: 1, charPrId: 7 }) },
+            { width: rCol4, height: 1400, borderFillId: 3, contentXml: buildParagraphXml('변화 · 2차 지도 대상', ids, { paraPrId: 1, charPrId: 7 }) },
+          ],
+          ...retestComparison.clusterDeltas.map((d) => [
+            { width: rCol1, height: 1800, borderFillId: 2, contentXml: buildParagraphXml(`유형 ${d.rank}: ${d.title}`, ids, { paraPrId: 3, charPrId: 1 }) },
+            { width: rCol2, height: 1800, borderFillId: 2, contentXml: buildParagraphXml(`${d.preCount}명 (${d.prePercentage}%)`, ids, { paraPrId: 1, charPrId: 0 }) },
+            { width: rCol3, height: 1800, borderFillId: 2, contentXml: buildParagraphXml(`${d.postCount}명 (${d.postPercentage}%)`, ids, { paraPrId: 1, charPrId: 0 }) },
+            {
+              width: rCol4,
+              height: 1800,
+              borderFillId: 2,
+              contentXml: buildParagraphXml(
+                `${d.deltaPercentagePoints >= 0 ? '+' : ''}${d.deltaPercentagePoints}%p | ${d.persistentStudentIds.join(', ') || '전원 해소'}`,
+                ids,
+                { paraPrId: 3, charPrId: d.deltaPercentagePoints <= 0 ? 6 : 5 },
+              ),
+            },
+          ]),
+        ],
+        ids,
+      ),
+    );
+  }
+
+  // 5. Page Break -> Teacher Answers & Explanations
   blocks.push(
-    buildParagraphXml('4. 유형별 보충학습지 정답 및 지도 해설', ids, {
+    buildParagraphXml('4. 유형별 보충학습지 및 심화·도전 활동지 정답·해설', ids, {
       paraPrId: 2,
       charPrId: 2,
       pageBreak: true,
     }),
   );
 
-  for (const worksheet of remedialPackage.worksheets) {
-    const cluster = verifiedStats.clusters.find((c) => c.clusterId === worksheet.clusterId);
-    blocks.push(
-      buildParagraphXml(
-        `[유형 ${cluster?.rank ?? ''}] ${worksheet.worksheetTitle}`,
-        ids,
-        { paraPrId: 2, charPrId: 3 },
-      ),
-    );
-    const guideRows = worksheet.teacherGuide.answers.map((ans, idx) => [
+  const appendGuideTable = (title: string, answers: string[], explanations: string[]) => {
+    blocks.push(buildParagraphXml(title, ids, { paraPrId: 2, charPrId: 3 }));
+    const guideRows = answers.map((ans, idx) => [
       {
         width: 5200,
         height: 1800,
@@ -232,11 +282,10 @@ export function buildTeacherReportSectionXml(
         width: A4_CONTENT_WIDTH - 19200,
         height: 1800,
         borderFillId: 2,
-        contentXml: buildParagraphXml(
-          worksheet.teacherGuide.explanations[idx] ?? '',
-          ids,
-          { paraPrId: 3, charPrId: 0 },
-        ),
+        contentXml: buildParagraphXml(explanations[idx] ?? '', ids, {
+          paraPrId: 3,
+          charPrId: 0,
+        }),
       },
     ]);
 
@@ -255,6 +304,24 @@ export function buildTeacherReportSectionXml(
         ),
       );
     }
+  };
+
+  for (const worksheet of remedialPackage.worksheets) {
+    const cluster = verifiedStats.clusters.find((c) => c.clusterId === worksheet.clusterId);
+    if (!cluster) continue;
+    appendGuideTable(
+      `[유형 ${cluster.rank}] ${worksheet.worksheetTitle}`,
+      worksheet.teacherGuide.answers,
+      worksheet.teacherGuide.explanations,
+    );
+  }
+
+  if (remedialPackage.enrichmentWorksheet) {
+    appendGuideTable(
+      `[심화·도전 (정답 학생용)] ${remedialPackage.enrichmentWorksheet.worksheetTitle}`,
+      remedialPackage.enrichmentWorksheet.teacherGuide.answers,
+      remedialPackage.enrichmentWorksheet.teacherGuide.explanations,
+    );
   }
 
   return buildSectionWrapperXml(blocks.join('\n'), ids);

@@ -4,10 +4,11 @@ import type {
   MisconceptionAnalysisRaw,
   ParsedStudentAnswer,
   RemedialPackage,
+  RetestRoundData,
 } from '../../types/worksheet';
 import { assignAnonIds } from '../image/anonymizer';
 import {
-  MASK_PRESETS,
+  MULTI_MASK_PRESETS,
   processMaskedSheet,
 } from '../image/imagePrivacyProcessor';
 import { verifyAndRecomputeStats } from '../stats/statsVerifier';
@@ -16,7 +17,8 @@ export const DEMO_EXAM_CONFIG: ExamConfig = {
   subject: '수학',
   grade: '초등 5학년',
   unitTitle: '5. 분수의 덧셈과 뺄셈',
-  achievementStandard: '[6수01-08] 분모가 다른 분수의 덧셈과 뺄셈의 계산 원리를 이해하고 그 계산을 할 수 있다.',
+  achievementStandard:
+    '[6수01-08] 분모가 다른 분수의 덧셈과 뺄셈의 계산 원리를 이해하고 그 계산을 할 수 있다.',
   questionText:
     '민준이는 주스 $\\frac{1}{2}$ L를 마시고, 오후에 $\\frac{1}{3}$ L를 더 마셨습니다. 민준이가 하루 동안 마신 주스는 모두 몇 L인지 풀이 과정을 쓰고 답을 구하세요.',
   modelAnswer:
@@ -25,6 +27,33 @@ export const DEMO_EXAM_CONFIG: ExamConfig = {
     '분모가 다른 두 분수를 최소공배수(6)로 올바르게 통분했는가',
     '통분 시 분자에도 같은 수를 곱해 크기가 같은 분수로 만들었는가',
     '통분한 분수의 분자끼리 더해 기약분수($\\frac{5}{6}$ L)와 단위를 정확히 표기했는가',
+  ],
+  questions: [
+    {
+      questionId: 'Q1',
+      label: '문항 1',
+      questionText:
+        '민준이는 주스 $\\frac{1}{2}$ L를 마시고, 오후에 $\\frac{1}{3}$ L를 더 마셨습니다. 민준이가 하루 동안 마신 주스는 모두 몇 L인지 풀이 과정을 쓰고 답을 구하세요.',
+      modelAnswer:
+        '두 분수의 분모 2와 3의 최소공배수인 6으로 통분하면 $\\frac{1}{2} = \\frac{3}{6}$, $\\frac{1}{3} = \\frac{2}{6}$입니다. 따라서 $\\frac{3}{6} + \\frac{2}{6} = \\frac{5}{6}$ L입니다.',
+      keyCriteria: [
+        '분모가 다른 두 분수를 최소공배수(6)로 올바르게 통분했는가',
+        '통분 시 분자에도 같은 수를 곱해 크기가 같은 분수로 만들었는가',
+        '통분한 분수의 분자끼리 더해 기약분수($\\frac{5}{6}$ L)와 단위를 정확히 표기했는가',
+      ],
+    },
+    {
+      questionId: 'Q2',
+      label: '문항 2',
+      questionText:
+        '색테이프 $\\frac{3}{4}$ m 중 $\\frac{1}{6}$ m를 사용했습니다. 남은 색테이프는 몇 m인지 통분 과정을 써서 구하세요.',
+      modelAnswer:
+        '분모 4와 6의 최소공배수 12로 통분하면 $\\frac{9}{12} - \\frac{2}{12} = \\frac{7}{12}$ m입니다.',
+      keyCriteria: [
+        '4와 6의 공배수(12)로 통분했는가',
+        '동분모 분수의 분자끼리 뺄셈하여 $\\frac{7}{12}$ m를 구했는가',
+      ],
+    },
   ],
   deepAnalysis: false,
 };
@@ -41,56 +70,152 @@ interface SyntheticStudentSpec {
 const DEMO_STUDENT_SPECS: SyntheticStudentSpec[] = [
   {
     fakeRealName: '5-2 김도윤',
-    handwritingLines: ['통분하면 2와 3의 최소공배수는 6', '1/2 + 1/3 = 3/6 + 2/6 = 5/6', '답: 5/6 L'],
+    handwritingLines: [
+      '[문항1] 1/2 + 1/3 = 3/6 + 2/6 = 5/6 L',
+      '[문항2] 3/4 - 1/6 = 9/12 - 2/12 = 7/12 m',
+    ],
     parsed: {
-      transcribedText: '통분하면 2와 3의 최소공배수는 6이므로 $\\frac{1}{2} + \\frac{1}{3} = \\frac{3}{6} + \\frac{2}{6} = \\frac{5}{6}$ L입니다.',
-      latexFormulas: ['\\frac{1}{2} + \\frac{1}{3} = \\frac{3}{6} + \\frac{2}{6} = \\frac{5}{6}'],
+      transcribedText:
+        '문항1: 통분하면 $\\frac{1}{2} + \\frac{1}{3} = \\frac{3}{6} + \\frac{2}{6} = \\frac{5}{6}$ L / 문항2: $\\frac{9}{12} - \\frac{2}{12} = \\frac{7}{12}$ m',
+      latexFormulas: ['\\frac{3}{6} + \\frac{2}{6} = \\frac{5}{6}', '\\frac{9}{12} - \\frac{2}{12} = \\frac{7}{12}'],
       diagramSummary: '',
       scoreBand: 'CORRECT',
       legibilityConfidence: 'HIGH',
       initialErrorMemo: '',
+      questionResults: [
+        {
+          questionId: 'Q1',
+          transcribedText: '$\\frac{1}{2} + \\frac{1}{3} = \\frac{3}{6} + \\frac{2}{6} = \\frac{5}{6}$ L',
+          latexFormulas: ['\\frac{5}{6}'],
+          diagramSummary: '',
+          scoreBand: 'CORRECT',
+          legibilityConfidence: 'HIGH',
+          initialErrorMemo: '',
+        },
+        {
+          questionId: 'Q2',
+          transcribedText: '$\\frac{3}{4} - \\frac{1}{6} = \\frac{9}{12} - \\frac{2}{12} = \\frac{7}{12}$ m',
+          latexFormulas: ['\\frac{7}{12}'],
+          diagramSummary: '',
+          scoreBand: 'CORRECT',
+          legibilityConfidence: 'HIGH',
+          initialErrorMemo: '',
+        },
+      ],
     },
   },
   {
     fakeRealName: '5-2 이서연',
-    handwritingLines: ['분모끼리 더하고 분자끼리 더하면', '1/2 + 1/3 = (1+1)/(2+3) = 2/5', '답: 2/5 L'],
+    handwritingLines: [
+      '[문항1] 1/2 + 1/3 = (1+1)/(2+3) = 2/5 L',
+      '[문항2] 3/4 - 1/6 = (3-1)/(6-4) = 2/2 m',
+    ],
     parsed: {
-      transcribedText: '분모끼리 더하고 분자끼리 더하면 $\\frac{1}{2} + \\frac{1}{3} = \\frac{1+1}{2+3} = \\frac{2}{5}$ L',
+      transcribedText:
+        '분모끼리 더하고 분자끼리 더하면 $\\frac{1}{2} + \\frac{1}{3} = \\frac{1+1}{2+3} = \\frac{2}{5}$ L',
       latexFormulas: ['\\frac{1}{2} + \\frac{1}{3} = \\frac{2}{5}'],
       diagramSummary: '',
       scoreBand: 'INCORRECT',
       legibilityConfidence: 'HIGH',
       initialErrorMemo: '통분 없이 분모끼리, 분자끼리 각각 더하는 대표 오개념',
+      questionResults: [
+        {
+          questionId: 'Q1',
+          transcribedText: '$\\frac{1}{2} + \\frac{1}{3} = \\frac{2}{5}$ L',
+          latexFormulas: ['\\frac{2}{5}'],
+          diagramSummary: '',
+          scoreBand: 'INCORRECT',
+          legibilityConfidence: 'HIGH',
+          initialErrorMemo: '분모끼리·분자끼리 덧셈',
+        },
+        {
+          questionId: 'Q2',
+          transcribedText: '$\\frac{3}{4} - \\frac{1}{6} = \\frac{2}{2}$ m',
+          latexFormulas: ['\\frac{2}{2}'],
+          diagramSummary: '',
+          scoreBand: 'INCORRECT',
+          legibilityConfidence: 'HIGH',
+          initialErrorMemo: '분모 차이와 분자 차이를 각각 계산',
+        },
+      ],
     },
   },
   {
     fakeRealName: '5-2 박지호',
-    handwritingLines: ['분모를 6으로 통분했다.', '1/2 + 1/3 = 1/6 + 1/6 = 2/6', '답: 2/6 L'],
+    handwritingLines: [
+      '[문항1] 분모를 6으로 통분: 1/6 + 1/6 = 2/6 L',
+      '[문항2] 분모를 12로 통분: 3/12 - 1/12 = 2/12 m',
+    ],
     parsed: {
-      transcribedText: '분모를 6으로 통분하여 $\\frac{1}{2} + \\frac{1}{3} = \\frac{1}{6} + \\frac{1}{6} = \\frac{2}{6}$ L',
+      transcribedText:
+        '분모를 6으로 통분하여 $\\frac{1}{2} + \\frac{1}{3} = \\frac{1}{6} + \\frac{1}{6} = \\frac{2}{6}$ L',
       latexFormulas: ['\\frac{1}{6} + \\frac{1}{6} = \\frac{2}{6}'],
       diagramSummary: '',
       scoreBand: 'INCORRECT',
       legibilityConfidence: 'HIGH',
-      initialErrorMemo: '분모만 최소공배수 6으로 바꾸고 분자는 그대로 둠',
+      initialErrorMemo: '분모만 최소공배수로 바꾸고 분자는 그대로 둠',
+      questionResults: [
+        {
+          questionId: 'Q1',
+          transcribedText: '$\\frac{1}{6} + \\frac{1}{6} = \\frac{2}{6}$ L',
+          latexFormulas: ['\\frac{2}{6}'],
+          diagramSummary: '',
+          scoreBand: 'INCORRECT',
+          legibilityConfidence: 'HIGH',
+          initialErrorMemo: '분자 변환 누락',
+        },
+        {
+          questionId: 'Q2',
+          transcribedText: '$\\frac{3}{12} - \\frac{1}{12} = \\frac{2}{12}$ m',
+          latexFormulas: ['\\frac{2}{12}'],
+          diagramSummary: '',
+          scoreBand: 'INCORRECT',
+          legibilityConfidence: 'HIGH',
+          initialErrorMemo: '통분 시 분자 변환 누락',
+        },
+      ],
     },
   },
   {
     fakeRealName: '5-2 최하은',
-    handwritingLines: ['1/2 = 3/6, 1/3 = 2/6', '3/6 + 2/6 = 5/6', '답: 5/6 L'],
+    handwritingLines: [
+      '[문항1] 3/6 + 2/6 = 5/6 L (막대 6칸 그림)',
+      '[문항2] 9/12 - 2/12 = 7/12 m',
+    ],
     hasDiagram: true,
     parsed: {
-      transcribedText: '막대 그림을 6칸으로 나누어 3칸과 2칸을 색칠함. $\\frac{3}{6} + \\frac{2}{6} = \\frac{5}{6}$ L',
+      transcribedText:
+        '막대 그림을 6칸으로 나누어 3칸과 2칸을 색칠함. $\\frac{3}{6} + \\frac{2}{6} = \\frac{5}{6}$ L / 문항2: $\\frac{7}{12}$ m',
       latexFormulas: ['\\frac{3}{6} + \\frac{2}{6} = \\frac{5}{6}'],
       diagramSummary: '6등분한 직사각형 막대 모델에 3칸과 2칸을 구분하여 색칠함',
       scoreBand: 'CORRECT',
       legibilityConfidence: 'HIGH',
       initialErrorMemo: '',
+      questionResults: [
+        {
+          questionId: 'Q1',
+          transcribedText: '$\\frac{3}{6} + \\frac{2}{6} = \\frac{5}{6}$ L',
+          latexFormulas: ['\\frac{5}{6}'],
+          diagramSummary: '6등분 막대 모델',
+          scoreBand: 'CORRECT',
+          legibilityConfidence: 'HIGH',
+          initialErrorMemo: '',
+        },
+        {
+          questionId: 'Q2',
+          transcribedText: '$\\frac{9}{12} - \\frac{2}{12} = \\frac{7}{12}$ m',
+          latexFormulas: ['\\frac{7}{12}'],
+          diagramSummary: '',
+          scoreBand: 'CORRECT',
+          legibilityConfidence: 'HIGH',
+          initialErrorMemo: '',
+        },
+      ],
     },
   },
   {
     fakeRealName: '5-2 정우진',
-    handwritingLines: ['1/2 + 1/3 = 2/5', '(연필 글씨가 매우 연함)'],
+    handwritingLines: ['[문항1] 1/2 + 1/3 = 2/5', '[문항2] 3/4 - 1/6 = 2/2 (연필 흐림)'],
     faintInk: true,
     parsed: {
       transcribedText: '$\\frac{1}{2} + \\frac{1}{3} = \\frac{2}{?}$ (분모 숫자 흐림)',
@@ -99,6 +224,26 @@ const DEMO_STUDENT_SPECS: SyntheticStudentSpec[] = [
       scoreBand: 'INCORRECT',
       legibilityConfidence: 'LOW_CHECK_NEEDED',
       initialErrorMemo: '연필 필압이 약해 분모 숫자 정밀 확대 확인 필요',
+      questionResults: [
+        {
+          questionId: 'Q1',
+          transcribedText: '$\\frac{1}{2} + \\frac{1}{3} = \\frac{2}{?}$',
+          latexFormulas: ['\\frac{1}{2} + \\frac{1}{3}'],
+          diagramSummary: '',
+          scoreBand: 'INCORRECT',
+          legibilityConfidence: 'LOW_CHECK_NEEDED',
+          initialErrorMemo: '분모 흐림',
+        },
+        {
+          questionId: 'Q2',
+          transcribedText: '$\\frac{3}{4} - \\frac{1}{6} = \\frac{2}{2}$',
+          latexFormulas: ['\\frac{2}{2}'],
+          diagramSummary: '',
+          scoreBand: 'INCORRECT',
+          legibilityConfidence: 'LOW_CHECK_NEEDED',
+          initialErrorMemo: '분모끼리 뺄셈 의심',
+        },
+      ],
     },
     zoomImproved: {
       transcribedText: '$\\frac{1}{2} + \\frac{1}{3} = \\frac{2}{5}$ (분모 2+3=5로 계산한 흔적 확인됨)',
@@ -107,35 +252,98 @@ const DEMO_STUDENT_SPECS: SyntheticStudentSpec[] = [
       scoreBand: 'INCORRECT',
       legibilityConfidence: 'HIGH',
       initialErrorMemo: '확대 재인식 결과 분모끼리 더하기($\\frac{2}{5}$) 오개념으로 확정',
+      questionResults: [
+        {
+          questionId: 'Q1',
+          transcribedText: '$\\frac{1}{2} + \\frac{1}{3} = \\frac{2}{5}$ L',
+          latexFormulas: ['\\frac{2}{5}'],
+          diagramSummary: '',
+          scoreBand: 'INCORRECT',
+          legibilityConfidence: 'HIGH',
+          initialErrorMemo: '분모끼리 덧셈 확정',
+        },
+        {
+          questionId: 'Q2',
+          transcribedText: '$\\frac{3}{4} - \\frac{1}{6} = \\frac{2}{2}$ m',
+          latexFormulas: ['\\frac{2}{2}'],
+          diagramSummary: '',
+          scoreBand: 'INCORRECT',
+          legibilityConfidence: 'HIGH',
+          initialErrorMemo: '분모·분자 개별 뺄셈',
+        },
+      ],
     },
   },
   {
     fakeRealName: '5-2 강민서',
-    handwritingLines: ['분모를 6으로 통분하면', '3/6 + 2/6 = 5/12', '답: 5/12 L'],
+    handwritingLines: [
+      '[문항1] 3/6 + 2/6 = 5/12 L',
+      '[문항2] 9/12 - 2/12 = 7/12 m',
+    ],
     parsed: {
-      transcribedText: '분모를 6으로 통분하여 $\\frac{3}{6} + \\frac{2}{6} = \\frac{5}{12}$ L',
+      transcribedText: '문항1: 분모를 6으로 통분하여 $\\frac{3}{6} + \\frac{2}{6} = \\frac{5}{12}$ L / 문항2: $\\frac{7}{12}$ m',
       latexFormulas: ['\\frac{3}{6} + \\frac{2}{6} = \\frac{5}{12}'],
       diagramSummary: '',
       scoreBand: 'PARTIAL',
       legibilityConfidence: 'HIGH',
-      initialErrorMemo: '통분은 정확했으나 마지막 덧셈에서 분모 6+6=12로 다시 더함',
+      initialErrorMemo: '문항1 통분은 정확했으나 마지막 덧셈에서 분모 6+6=12로 다시 더함',
+      questionResults: [
+        {
+          questionId: 'Q1',
+          transcribedText: '$\\frac{3}{6} + \\frac{2}{6} = \\frac{5}{12}$ L',
+          latexFormulas: ['\\frac{5}{12}'],
+          diagramSummary: '',
+          scoreBand: 'PARTIAL',
+          legibilityConfidence: 'HIGH',
+          initialErrorMemo: '동분모 덧셈 시 분모 합산',
+        },
+        {
+          questionId: 'Q2',
+          transcribedText: '$\\frac{9}{12} - \\frac{2}{12} = \\frac{7}{12}$ m',
+          latexFormulas: ['\\frac{7}{12}'],
+          diagramSummary: '',
+          scoreBand: 'CORRECT',
+          legibilityConfidence: 'HIGH',
+          initialErrorMemo: '',
+        },
+      ],
     },
   },
   {
     fakeRealName: '5-2 조예준',
-    handwritingLines: ['2x3=6 이므로 통분', '1/2 = 3/6, 1/3 = 2/6', '합계 5/6 L'],
+    handwritingLines: ['[문항1] 3/6 + 2/6 = 5/6 L', '[문항2] 9/12 - 2/12 = 7/12 m'],
     parsed: {
-      transcribedText: '2×3=6으로 통분하여 $\\frac{3}{6} + \\frac{2}{6} = \\frac{5}{6}$ L',
+      transcribedText: '2×3=6으로 통분하여 $\\frac{3}{6} + \\frac{2}{6} = \\frac{5}{6}$ L / 문항2: $\\frac{7}{12}$ m',
       latexFormulas: ['\\frac{3}{6} + \\frac{2}{6} = \\frac{5}{6}'],
       diagramSummary: '',
       scoreBand: 'CORRECT',
       legibilityConfidence: 'HIGH',
       initialErrorMemo: '',
+      questionResults: [
+        {
+          questionId: 'Q1',
+          transcribedText: '$\\frac{3}{6} + \\frac{2}{6} = \\frac{5}{6}$ L',
+          latexFormulas: ['\\frac{5}{6}'],
+          diagramSummary: '',
+          scoreBand: 'CORRECT',
+          legibilityConfidence: 'HIGH',
+          initialErrorMemo: '',
+        },
+        {
+          questionId: 'Q2',
+          transcribedText: '$\\frac{9}{12} - \\frac{2}{12} = \\frac{7}{12}$ m',
+          latexFormulas: ['\\frac{7}{12}'],
+          diagramSummary: '',
+          scoreBand: 'CORRECT',
+          legibilityConfidence: 'HIGH',
+          initialErrorMemo: '',
+        },
+      ],
     },
   },
   {
     fakeRealName: '5-2 윤서아',
-    handwritingLines: ['1+1=2, 2+3=5', '그래서 2/5 리터 마셨다.'],
+    handwritingLines: ['[문항1] 1+1=2, 2+3=5 -> 2/5 L', '[문항2] 9/12 - 2/12 = 7/12 m'],
     parsed: {
       transcribedText: '1+1=2, 2+3=5 이므로 $\\frac{2}{5}$ L 마셨다.',
       latexFormulas: ['\\frac{2}{5}'],
@@ -143,11 +351,31 @@ const DEMO_STUDENT_SPECS: SyntheticStudentSpec[] = [
       scoreBand: 'INCORRECT',
       legibilityConfidence: 'MEDIUM',
       initialErrorMemo: '분모와 분자를 자연수처럼 각각 덧셈함',
+      questionResults: [
+        {
+          questionId: 'Q1',
+          transcribedText: '1+1=2, 2+3=5 이므로 $\\frac{2}{5}$ L',
+          latexFormulas: ['\\frac{2}{5}'],
+          diagramSummary: '',
+          scoreBand: 'INCORRECT',
+          legibilityConfidence: 'MEDIUM',
+          initialErrorMemo: '분모·분자 개별 덧셈',
+        },
+        {
+          questionId: 'Q2',
+          transcribedText: '$\\frac{9}{12} - \\frac{2}{12} = \\frac{7}{12}$ m',
+          latexFormulas: ['\\frac{7}{12}'],
+          diagramSummary: '',
+          scoreBand: 'CORRECT',
+          legibilityConfidence: 'HIGH',
+          initialErrorMemo: '',
+        },
+      ],
     },
   },
   {
     fakeRealName: '5-2 장시우',
-    handwritingLines: ['통분하면 분모가 6', '1/6 + 1/6 = 2/6 = 1/3', '답: 1/3 L'],
+    handwritingLines: ['[문항1] 1/6 + 1/6 = 2/6 = 1/3 L', '[문항2] 3/12 - 1/12 = 2/12 m'],
     faintInk: true,
     parsed: {
       transcribedText: '분모 6으로 바꾸어 $\\frac{1}{6} + \\frac{1}{6} = \\frac{2}{6}$ (우측 약분 글씨 작음)',
@@ -156,6 +384,26 @@ const DEMO_STUDENT_SPECS: SyntheticStudentSpec[] = [
       scoreBand: 'INCORRECT',
       legibilityConfidence: 'LOW_CHECK_NEEDED',
       initialErrorMemo: '통분 시 분자 미변환 + 끝부분 약분 숫자 흐림',
+      questionResults: [
+        {
+          questionId: 'Q1',
+          transcribedText: '$\\frac{1}{6} + \\frac{1}{6} = \\frac{2}{6}$',
+          latexFormulas: ['\\frac{2}{6}'],
+          diagramSummary: '',
+          scoreBand: 'INCORRECT',
+          legibilityConfidence: 'LOW_CHECK_NEEDED',
+          initialErrorMemo: '분자 미변환',
+        },
+        {
+          questionId: 'Q2',
+          transcribedText: '$\\frac{3}{12} - \\frac{1}{12} = \\frac{2}{12}$ m',
+          latexFormulas: ['\\frac{2}{12}'],
+          diagramSummary: '',
+          scoreBand: 'INCORRECT',
+          legibilityConfidence: 'MEDIUM',
+          initialErrorMemo: '분자 미변환 반복',
+        },
+      ],
     },
     zoomImproved: {
       transcribedText: '통분하면 분모가 6이므로 $\\frac{1}{6} + \\frac{1}{6} = \\frac{2}{6} = \\frac{1}{3}$ L',
@@ -164,11 +412,31 @@ const DEMO_STUDENT_SPECS: SyntheticStudentSpec[] = [
       scoreBand: 'INCORRECT',
       legibilityConfidence: 'HIGH',
       initialErrorMemo: '분모만 6으로 통분하고 분자 변환을 누락한 뒤 기약분수로 약분함',
+      questionResults: [
+        {
+          questionId: 'Q1',
+          transcribedText: '$\\frac{1}{6} + \\frac{1}{6} = \\frac{2}{6} = \\frac{1}{3}$ L',
+          latexFormulas: ['\\frac{1}{3}'],
+          diagramSummary: '',
+          scoreBand: 'INCORRECT',
+          legibilityConfidence: 'HIGH',
+          initialErrorMemo: '분자 변환 누락 확정',
+        },
+        {
+          questionId: 'Q2',
+          transcribedText: '$\\frac{3}{12} - \\frac{1}{12} = \\frac{2}{12}$ m',
+          latexFormulas: ['\\frac{2}{12}'],
+          diagramSummary: '',
+          scoreBand: 'INCORRECT',
+          legibilityConfidence: 'HIGH',
+          initialErrorMemo: '분자 변환 누락',
+        },
+      ],
     },
   },
   {
     fakeRealName: '5-2 임지유',
-    handwritingLines: ['6으로 통분: 3/6 + 2/6', '분자 더하면 5, 분모 더하면 12', '답: 5/12 L'],
+    handwritingLines: ['[문항1] 3/6 + 2/6 = 5/12 L', '[문항2] 9/12 - 2/12 = 7/0 (분모 뺌)'],
     parsed: {
       transcribedText: '6으로 통분하여 $\\frac{3}{6} + \\frac{2}{6}$에서 분자는 5, 분모는 12가 되어 $\\frac{5}{12}$ L',
       latexFormulas: ['\\frac{3}{6} + \\frac{2}{6} = \\frac{5}{12}'],
@@ -176,23 +444,63 @@ const DEMO_STUDENT_SPECS: SyntheticStudentSpec[] = [
       scoreBand: 'PARTIAL',
       legibilityConfidence: 'HIGH',
       initialErrorMemo: '통분 완료 후 동분모 덧셈 단계에서 분모끼리 더함',
+      questionResults: [
+        {
+          questionId: 'Q1',
+          transcribedText: '$\\frac{3}{6} + \\frac{2}{6} = \\frac{5}{12}$ L',
+          latexFormulas: ['\\frac{5}{12}'],
+          diagramSummary: '',
+          scoreBand: 'PARTIAL',
+          legibilityConfidence: 'HIGH',
+          initialErrorMemo: '동분모 덧셈 시 분모 합산',
+        },
+        {
+          questionId: 'Q2',
+          transcribedText: '$\\frac{9}{12} - \\frac{2}{12} = \\frac{7}{0}$',
+          latexFormulas: ['\\frac{9}{12} - \\frac{2}{12}'],
+          diagramSummary: '',
+          scoreBand: 'INCORRECT',
+          legibilityConfidence: 'HIGH',
+          initialErrorMemo: '동분모 뺄셈에서 분모까지 뺌',
+        },
+      ],
     },
   },
   {
     fakeRealName: '5-2 한주원',
-    handwritingLines: ['1/2 + 1/3 = 3/6 + 2/6 = 5/6 L', '모두 5/6 L 마셨습니다.'],
+    handwritingLines: ['[문항1] 1/2 + 1/3 = 5/6 L', '[문항2] 3/4 - 1/6 = 7/12 m'],
     parsed: {
-      transcribedText: '$\\frac{1}{2} + \\frac{1}{3} = \\frac{3}{6} + \\frac{2}{6} = \\frac{5}{6}$ L, 모두 $\\frac{5}{6}$ L 마셨습니다.',
+      transcribedText: '$\\frac{1}{2} + \\frac{1}{3} = \\frac{3}{6} + \\frac{2}{6} = \\frac{5}{6}$ L / 문항2: $\\frac{7}{12}$ m',
       latexFormulas: ['\\frac{1}{2} + \\frac{1}{3} = \\frac{5}{6}'],
       diagramSummary: '',
       scoreBand: 'CORRECT',
       legibilityConfidence: 'HIGH',
       initialErrorMemo: '',
+      questionResults: [
+        {
+          questionId: 'Q1',
+          transcribedText: '$\\frac{3}{6} + \\frac{2}{6} = \\frac{5}{6}$ L',
+          latexFormulas: ['\\frac{5}{6}'],
+          diagramSummary: '',
+          scoreBand: 'CORRECT',
+          legibilityConfidence: 'HIGH',
+          initialErrorMemo: '',
+        },
+        {
+          questionId: 'Q2',
+          transcribedText: '$\\frac{9}{12} - \\frac{2}{12} = \\frac{7}{12}$ m',
+          latexFormulas: ['\\frac{7}{12}'],
+          diagramSummary: '',
+          scoreBand: 'CORRECT',
+          legibilityConfidence: 'HIGH',
+          initialErrorMemo: '',
+        },
+      ],
     },
   },
   {
     fakeRealName: '5-2 오수빈',
-    handwritingLines: ['1/2 하고 1/3 더하면 2/5', '답: 2/5'],
+    handwritingLines: ['[문항1] 1/2 + 1/3 = 2/5', '[문항2] 3/4 - 1/6 = 2/2'],
     parsed: {
       transcribedText: '$\\frac{1}{2}$하고 $\\frac{1}{3}$을 더하면 $\\frac{2}{5}$',
       latexFormulas: ['\\frac{2}{5}'],
@@ -200,6 +508,26 @@ const DEMO_STUDENT_SPECS: SyntheticStudentSpec[] = [
       scoreBand: 'INCORRECT',
       legibilityConfidence: 'HIGH',
       initialErrorMemo: '분모끼리·분자끼리 덧셈 오개념 및 단위 누락',
+      questionResults: [
+        {
+          questionId: 'Q1',
+          transcribedText: '$\\frac{1}{2} + \\frac{1}{3} = \\frac{2}{5}$',
+          latexFormulas: ['\\frac{2}{5}'],
+          diagramSummary: '',
+          scoreBand: 'INCORRECT',
+          legibilityConfidence: 'HIGH',
+          initialErrorMemo: '분모·분자 개별 덧셈',
+        },
+        {
+          questionId: 'Q2',
+          transcribedText: '$\\frac{3}{4} - \\frac{1}{6} = \\frac{2}{2}$',
+          latexFormulas: ['\\frac{2}{2}'],
+          diagramSummary: '',
+          scoreBand: 'INCORRECT',
+          legibilityConfidence: 'HIGH',
+          initialErrorMemo: '통분 누락',
+        },
+      ],
     },
   },
 ];
@@ -213,21 +541,18 @@ function createSyntheticWorksheetDataUrl(spec: SyntheticStudentSpec): string {
   const ctx = canvas.getContext('2d');
   if (!ctx) return '';
 
-  // Paper background
   ctx.fillStyle = '#fcfbf7';
   ctx.fillRect(0, 0, width, height);
 
-  // Outer worksheet border
   ctx.strokeStyle = '#cbd5e1';
   ctx.lineWidth = 3;
   ctx.strokeRect(24, 24, width - 48, height - 48);
 
-  // Header title (left)
   ctx.fillStyle = '#1e293b';
   ctx.font = 'bold 24px sans-serif';
-  ctx.fillText('5학년 수학 서술형 형성평가 활동지', 48, 72);
+  ctx.fillText('5학년 수학 서술형 형성평가 활동지 (2문항)', 48, 72);
 
-  // Student real name box (top-right — deliberately positioned inside top-right 25x12% mask!)
+  // Top-right student name box
   ctx.fillStyle = '#fef2f2';
   ctx.fillRect(width - 235, 32, 198, 58);
   ctx.strokeStyle = '#94a3b8';
@@ -240,36 +565,45 @@ function createSyntheticWorksheetDataUrl(spec: SyntheticStudentSpec): string {
   ctx.font = 'bold 22px sans-serif';
   ctx.fillText(spec.fakeRealName, width - 178, 70);
 
-  // Question prompt strip
+  // Bottom-left parent/check signature area (demonstrates multi-mask utility!)
+  ctx.fillStyle = '#fefce8';
+  ctx.fillRect(40, height - 86, 230, 44);
+  ctx.strokeStyle = '#cbd5e1';
+  ctx.lineWidth = 1.5;
+  ctx.strokeRect(40, height - 86, 230, 44);
+  ctx.fillStyle = '#64748b';
+  ctx.font = '14px sans-serif';
+  ctx.fillText(`확인 서명: ${spec.fakeRealName.split(' ')[1] ?? ''} 보호자`, 52, height - 58);
+
+  // Question strip
   ctx.fillStyle = '#f1f5f9';
   ctx.fillRect(48, 108, width - 96, 86);
   ctx.fillStyle = '#334155';
-  ctx.font = '17px sans-serif';
-  ctx.fillText('문제: 주스 1/2 L와 1/3 L를 마셨을 때 모두 몇 L인지 풀이 과정을 쓰세요.', 66, 158);
+  ctx.font = '16px sans-serif';
+  ctx.fillText('문항1: 주스 1/2 L + 1/3 L 풀이   |   문항2: 색테이프 3/4 m - 1/6 m 풀이', 66, 158);
 
-  // Ruled writing lines
+  // Ruled lines
   ctx.strokeStyle = '#e2e8f0';
   ctx.lineWidth = 1.5;
-  for (let y = 260; y <= 580; y += 68) {
+  for (let y = 260; y <= 540; y += 68) {
     ctx.beginPath();
     ctx.moveTo(56, y);
     ctx.lineTo(width - 56, y);
     ctx.stroke();
   }
 
-  // Simulated student pencil handwriting
+  // Handwriting
   ctx.save();
   ctx.fillStyle = spec.faintInk ? '#94a3b8' : '#334155';
-  ctx.font = spec.faintInk ? 'italic 26px serif' : 'italic 30px serif';
+  ctx.font = spec.faintInk ? 'italic 24px serif' : 'italic 27px serif';
   spec.handwritingLines.forEach((line, idx) => {
     const jitterX = (idx % 2 === 0 ? 1 : -1) * 6;
-    ctx.fillText(line, 76 + jitterX, 250 + idx * 68);
+    ctx.fillText(line, 76 + jitterX, 250 + idx * 72);
   });
 
   if (spec.hasDiagram) {
-    // Draw a simple 6-part fraction bar diagram
     const bx = 76;
-    const by = 490;
+    const by = 430;
     const cellW = 70;
     const cellH = 48;
     for (let i = 0; i < 6; i++) {
@@ -286,7 +620,7 @@ function createSyntheticWorksheetDataUrl(spec: SyntheticStudentSpec): string {
 }
 
 export async function generateDemoMaskedSheets(): Promise<MaskedImageItem[]> {
-  const defaultMask = MASK_PRESETS['top-right'].rect;
+  const defaultMasks = MULTI_MASK_PRESETS['top-right'].rects;
   const assigned = assignAnonIds(
     DEMO_STUDENT_SPECS.map((s) => ({ name: `${s.fakeRealName}_활동지.jpg` })),
     1,
@@ -299,7 +633,7 @@ export async function generateDemoMaskedSheets(): Promise<MaskedImageItem[]> {
     const sourceDataUrl = createSyntheticWorksheetDataUrl(spec);
     const processed = await processMaskedSheet({
       sourceDataUrl,
-      maskRect: defaultMask,
+      maskRects: defaultMasks,
       rotationDeg: 0,
       contrastBoost: 20,
     });
@@ -309,7 +643,7 @@ export async function generateDemoMaskedSheets(): Promise<MaskedImageItem[]> {
       sourceDataUrl,
       width: 960,
       height: 680,
-      customMaskRect: null,
+      customMaskRects: null,
       rotationDeg: 0,
       ...processed,
     });
@@ -344,7 +678,8 @@ export function getDemoZoomReReadAnswer(anonId: string): {
       teacherEdited: false,
       zoomReReadApplied: true,
     },
-    inspectionNote: 'Python Zoom & Inspect로 답안 하단 수식 영역을 2.4배 확대·대비 보정하여 연필 필적을 명확히 확인했습니다.',
+    inspectionNote:
+      'Python Zoom & Inspect로 답안 하단 수식 영역을 2.4배 확대·대비 보정하여 연필 필적을 명확히 확인했습니다.',
   };
 }
 
@@ -373,9 +708,9 @@ export function buildDemoStage2AndStage3(parsedAnswers: ParsedStudentAnswer[]) {
 
   const rawAnalysis: MisconceptionAnalysisRaw = {
     overallSummary:
-      '전체 12명 중 4명(33.3%)이 분모가 다른 분수의 덧셈을 정확히 해결했으며, 오답·부분정답 학생 8명(66.7%)에게서 ① 분모·분자 각각 덧셈, ② 통분 시 분자 미변환, ③ 통분 후 동분모 덧셈 시 분모 합산의 3가지 뚜렷한 오개념 유형이 확인되었습니다.',
+      '전체 12명 중 4명(33.3%)이 2개 문항 모두 정확히 해결했으며, 오답·부분정답 학생 8명(66.7%)에게서 ① 분모·분자 각각 덧셈, ② 통분 시 분자 미변환, ③ 통분 후 동분모 연산 시 분모 합산의 3가지 뚜렷한 오개념 유형이 확인되었습니다.',
     fiveMinuteReteachFocus:
-      '1L 막대(또는 피자 모델)로 1/2과 1/3이 합쳐져 1/2보다 크다는 양감을 먼저 확인해 2/5가 왜 모순인지 직관적으로 반박한 뒤, 통분의 본질이 "크기가 같은 분수로 조각 크기를 맞추는 것"임을 5분간 판서로 정리합니다.',
+      '1L 막대 모델로 1/2과 1/3이 합쳐져 1/2보다 크다는 양감을 먼저 확인해 2/5가 왜 모순인지 직관적으로 반박한 뒤, 통분의 본질이 "크기가 같은 분수로 조각 크기를 맞추는 것"임을 5분간 판서로 정리합니다.',
     clusters: [
       {
         clusterId: 'TYPE_1',
@@ -392,6 +727,8 @@ export function buildDemoStage2AndStage3(parsedAnswers: ParsedStudentAnswer[]) {
         ],
         teachingPoint:
           '반례 직관 깨기: "$\\frac{1}{2}$ L에 무언가를 더 마셨는데, 합계 $\\frac{2}{5}$ L가 원래 $\\frac{1}{2}$ L보다 작아질 수 있을까?" 질문으로 인지 갈등 유발.',
+        questionId: 'Q1',
+        questionLabel: '문항 1',
       },
       {
         clusterId: 'TYPE_2',
@@ -404,9 +741,12 @@ export function buildDemoStage2AndStage3(parsedAnswers: ParsedStudentAnswer[]) {
         percentage: 0,
         representativeExamples: [
           '$\\frac{1}{2} + \\frac{1}{3} = \\frac{1}{6} + \\frac{1}{6} = \\frac{2}{6}$ L',
+          '$\\frac{3}{4} - \\frac{1}{6} = \\frac{3}{12} - \\frac{1}{12} = \\frac{2}{12}$ m',
         ],
         teachingPoint:
           '종이접기·막대 분할 모델로 $\\frac{1}{2}$을 6등분으로 잘게 나누면 색칠된 칸도 1칸에서 3칸($\\frac{3}{6}$)으로 늘어난다는 시각적 대응 지도.',
+        questionId: 'Q2',
+        questionLabel: '문항 2',
       },
       {
         clusterId: 'TYPE_3',
@@ -417,16 +757,20 @@ export function buildDemoStage2AndStage3(parsedAnswers: ParsedStudentAnswer[]) {
         studentIds: type3Ids,
         count: type3Ids.length,
         percentage: 0,
-        representativeExamples: [
-          '$\\frac{3}{6} + \\frac{2}{6} = \\frac{5}{12}$ L',
-        ],
+        representativeExamples: ['$\\frac{3}{6} + \\frac{2}{6} = \\frac{5}{12}$ L'],
         teachingPoint:
-          '"6분의 1 조각 3개 + 6분의 1 조각 2개 = 6분의 1 조각 5개"처럼 분모를 단위(예: 사과 3개 + 사과 2개)로 언어화하여 읽기 훈련.',
+          '"6분의 1 조각 3개 + 6분의 1 조각 2개 = 6분의 1 조각 5개"처럼 분모를 단위로 언어화하여 읽기 훈련.',
+        questionId: 'Q1',
+        questionLabel: '문항 1',
       },
     ],
   };
 
-  const verifiedStats = verifyAndRecomputeStats(parsedAnswers, rawAnalysis);
+  const verifiedStats = verifyAndRecomputeStats(
+    parsedAnswers,
+    rawAnalysis,
+    DEMO_EXAM_CONFIG.questions,
+  );
 
   const remedialPackage: RemedialPackage = {
     fiveMinuteReteachScript: `[도입 1분 — 인지 갈등 발문]
@@ -438,7 +782,7 @@ export function buildDemoStage2AndStage3(parsedAnswers: ParsedStudentAnswer[]) {
 3) $\\frac{1}{2} = \\frac{3}{6}$, $\\frac{1}{3} = \\frac{2}{6}$로 분자도 함께 커지는 이유를 색칠 칸 수로 확인합니다.
 
 [정리 2분 — 분모는 단위!]
-"$\\frac{1}{6}$ 조각 3개와 $\\frac{1}{6}$ 조각 2개를 합치면 조각 크기가 $\\frac{1}{12}$로 작아지나요? 아니죠! 여전히 $\\frac{1}{6}$ 조각이 모두 5개, 즉 $\\frac{5}{6}$ L가 됩니다. 오늘 나눠주는 유형별 보충학습지 1장을 스스로 해결해 봅시다."`,
+"$\\frac{1}{6}$ 조각 3개와 $\\frac{1}{6}$ 조각 2개를 합치면 조각 크기가 $\\frac{1}{12}$로 작아지나요? 아니죠! 여전히 $\\frac{1}{6}$ 조각이 모두 5개, 즉 $\\frac{5}{6}$ L가 됩니다. 오늘 나눠주는 맞춤 활동지 1장을 스스로 해결해 봅시다."`,
     worksheets: [
       {
         clusterId: 'TYPE_1',
@@ -449,6 +793,16 @@ export function buildDemoStage2AndStage3(parsedAnswers: ParsedStudentAnswer[]) {
             '$\\frac{1}{2} + \\frac{1}{3} = \\frac{1+1}{2+3} = \\frac{2}{5}$처럼 분모끼리 더하고 분자끼리 더해도 된다.',
           correctConcept:
             '조각의 크기(분모)가 다르면 그대로 더할 수 없다. 먼저 최소공배수로 통분해 조각 크기를 같게 만든 뒤 분자끼리만 더한다: $\\frac{1}{2} + \\frac{1}{3} = \\frac{3}{6} + \\frac{2}{6} = \\frac{5}{6}$.',
+        },
+        visualAid: {
+          kind: 'fraction_bar',
+          title: '막대 모델로 눈으로 확인하는 통분 원리',
+          caption: '2등분(1/2)과 3등분(1/3) 조각은 크기가 다르므로 6등분으로 맞춰야 정확히 합칠 수 있어요.',
+          bars: [
+            { label: '1/2 (= 3/6)', denominator: 6, shadedCount: 3, colorRole: 'primary' },
+            { label: '1/3 (= 2/6)', denominator: 6, shadedCount: 2, colorRole: 'secondary' },
+            { label: '합계: 5/6', denominator: 6, shadedCount: 5, colorRole: 'result' },
+          ],
         },
         scaffoldingQuestions: [
           {
@@ -503,6 +857,16 @@ export function buildDemoStage2AndStage3(parsedAnswers: ParsedStudentAnswer[]) {
           correctConcept:
             '전체를 2조각에서 6조각으로 3배 잘게 나누면, 색칠된 부분도 3배로 늘어나므로 분모와 분자에 반드시 같은 수를 곱한다: $\\frac{1}{2} = \\frac{1 \\times 3}{2 \\times 3} = \\frac{3}{6}$.',
         },
+        visualAid: {
+          kind: 'fraction_bar',
+          title: '크기가 같은 분수 비교: 1/2과 3/6은 같은 양!',
+          caption: '조각 수를 3배로 잘게 나누면 색칠된 칸 수도 1칸에서 3칸으로 함께 3배가 됩니다.',
+          bars: [
+            { label: '원래 분수 1/2', denominator: 2, shadedCount: 1, colorRole: 'primary' },
+            { label: '통분 후 3/6', denominator: 6, shadedCount: 3, colorRole: 'result' },
+            { label: '잘못된 1/6', denominator: 6, shadedCount: 1, colorRole: 'secondary' },
+          ],
+        },
         scaffoldingQuestions: [
           {
             number: 1,
@@ -556,6 +920,19 @@ export function buildDemoStage2AndStage3(parsedAnswers: ParsedStudentAnswer[]) {
           correctConcept:
             '분모 6은 "$\\frac{1}{6}$짜리 조각"이라는 단위 이름이다. $\\frac{1}{6}$이 3개와 2개 합쳐지면 여전히 $\\frac{1}{6}$ 조각이 5개이므로 분모는 그대로 6을 쓰고 $\\frac{5}{6}$이 된다.',
         },
+        visualAid: {
+          kind: 'number_line',
+          title: '수직선 위에서 1/6 눈금 따라 더하기',
+          caption: '한 눈금이 1/6일 때 3/6에서 오른쪽으로 2칸(+2/6) 이동하면 5/6에 도착합니다.',
+          min: 0,
+          max: 6,
+          step: 1,
+          points: [
+            { value: 3, label: '3/6' },
+            { value: 5, label: '5/6 (정답)', highlight: true },
+          ],
+          jumps: [{ from: 3, to: 5, label: '+ 2/6 (2칸 이동)' }],
+        },
         scaffoldingQuestions: [
           {
             number: 1,
@@ -600,6 +977,68 @@ export function buildDemoStage2AndStage3(parsedAnswers: ParsedStudentAnswer[]) {
         },
       },
     ],
+    enrichmentWorksheet: {
+      worksheetTitle: '심화·도전 활동지 [개념 완성반] 세 분수의 연산과 수학 오류 탐정',
+      targetAudienceLabel: '기본 통분·덧셈을 완벽히 해결한 학생용 심화 도전 과제',
+      conceptExtensionBox: {
+        keyPrinciple:
+          '두 분수의 통분 원리를 세 개 이상의 분수 덧셈·뺄셈 및 대분수 혼합 계산으로 확장하고, 최소공배수를 전략적으로 선택해 계산 효율을 높입니다.',
+        realWorldOrNextUnitLink:
+          '6학년 분수의 나눗셈·비와 비율, 중학교 유리수의 사칙연산으로 이어지는 핵심 대수 감각을 기릅니다.',
+      },
+      visualAid: {
+        kind: 'flow_diagram',
+        title: '심화 해결 전략 3단계',
+        caption: '조건이 복잡한 분수 문제도 전략적으로 접근하면 실수를 줄일 수 있습니다.',
+        nodes: [
+          { id: 'n1', label: '1. 어림하기', subLabel: '1보다 큰지 작은지 예측', tone: 'neutral' },
+          { id: 'n2', label: '2. 최적 통분', subLabel: '세 분모의 최소공배수', tone: 'ok' },
+          { id: 'n3', label: '3. 기약분수 검산', subLabel: '어림값과 비교 확인', tone: 'ok' },
+        ],
+        edges: [
+          { from: 'n1', to: 'n2', label: '전략 수립' },
+          { from: 'n2', to: 'n3', label: '결과 검증' },
+        ],
+      },
+      challengeQuestions: [
+        {
+          number: 1,
+          category: '조건 변형',
+          prompt:
+            '세 분수 $\\frac{1}{2} + \\frac{1}{3} + \\frac{1}{4}$의 합이 1보다 큰지 작은지 먼저 어림해 보고, 최소공배수 12로 통분하여 정확한 값을 대분수로 나타내세요.',
+          hint: '$\\frac{1}{2} + \\frac{1}{3} = \\frac{5}{6}$에 $\\frac{1}{4}$을 더하면 $\\frac{1}{6}$보다 큰 값을 더하는 셈입니다.',
+          answerSpaceLines: 4,
+        },
+        {
+          number: 2,
+          category: '오류 찾기',
+          prompt:
+            '어떤 친구가 "$\\frac{1}{2} + \\frac{1}{3} = \\frac{2}{5}$"라고 주장합니다. 이 친구가 한눈에 이해할 수 있도록 그림이나 생활 속 예시를 들어 반박하는 설명 글을 3문장 이상 써 보세요.',
+          hint: '피자 반 판과 3분의 1 판을 합쳤을 때 양을 기준량 $\\frac{1}{2}$과 비교해 보세요.',
+          answerSpaceLines: 5,
+        },
+        {
+          number: 3,
+          category: '문제 만들기',
+          prompt:
+            '답이 $1\\frac{1}{6}$ L가 되도록 분모가 서로 다른 두 진분수의 덧셈 문장제 문제를 직접 만들고 풀이 과정을 작성하세요.',
+          hint: '합이 $\\frac{7}{6}$이 되는 두 분수를 찾아 기약분수로 나타낸 뒤 이야기를 입혀 보세요.',
+          answerSpaceLines: 5,
+        },
+      ],
+      teacherGuide: {
+        answers: [
+          '도전 1: 1보다 크다. $\\frac{6}{12} + \\frac{4}{12} + \\frac{3}{12} = \\frac{13}{12} = 1\\frac{1}{12}$',
+          '도전 2: $\\frac{1}{2}$(0.5)에 양을 더했는데 $\\frac{2}{5}$(0.4)로 줄어들 수 없으므로 모순이며, 조각 크기를 6등분으로 통분해야 한다.',
+          '도전 3: 예시 — $\\frac{1}{2}$ L와 $\\frac{2}{3}$ L를 합하면 $\\frac{3}{6} + \\frac{4}{6} = \\frac{7}{6} = 1\\frac{1}{6}$ L',
+        ],
+        explanations: [
+          '어림(Estimation)과 정확한 계산을 연결하는 수 감각을 평가합니다.',
+          '학생이 또래 멘토(Peer Tutor) 역할을 할 수 있도록 의사소통 역량을 기릅니다.',
+          '역문제 생성을 통해 개념의 구조적 이해를 확인하고 세특 기록 근거로 활용할 수 있습니다.',
+        ],
+      },
+    },
     studentFeedbacks: parsedAnswers.map((ans) => {
       const assignedCluster = verifiedStats.clusters.find((c) =>
         c.studentIds.includes(ans.anonId),
@@ -609,26 +1048,26 @@ export function buildDemoStage2AndStage3(parsedAnswers: ParsedStudentAnswer[]) {
           anonId: ans.anonId,
           scoreBand: ans.scoreBand,
           assignedClusterId: null,
-          assignedClusterTitle: '개념 이해 양호',
+          assignedClusterTitle: '개념 이해 양호 (심화 도전)',
           encouragementFeedback:
-            '최소공배수로 정확히 통분하고 단위까지 깔끔하게 서술했습니다. 분수 세 개의 덧셈에도 도전해 보세요!',
+            '최소공배수로 정확히 통분하고 단위까지 깔끔하게 서술했습니다. 심화·도전 활동지의 세 분수 덧셈과 오류 탐정 과제에 도전해 보세요!',
           seTeukObservationMemo:
-            '분모가 다른 분수의 덧셈에서 최소공배수를 활용한 통분 원리를 정확히 이해하고, 논리적인 식 전개와 시각적 근거를 바탕으로 문제를 해결함.',
+            '분모가 다른 분수의 덧셈과 뺄셈에서 최소공배수를 활용한 통분 원리를 정확히 이해하고, 논리적인 식 전개와 시각적 근거를 바탕으로 문제를 해결함.',
         };
       }
       const cTitle = assignedCluster?.title ?? '기타 개별 확인';
       const feedbackByCluster: Record<string, { fb: string; st: string }> = {
         TYPE_1: {
-          fb: '식을 세워 끝까지 답을 구하려 노력한 점이 좋아요. 조각 크기가 다른 분수는 먼저 통분해 크기를 맞춘 뒤 더해야 한다는 점을 유형 1 학습지로 연습해 봅시다.',
+          fb: '식을 세워 끝까지 답을 구하려 노력한 점이 좋아요. 막대 그림을 보며 조각 크기가 다른 분수는 먼저 통분해 크기를 맞춘 뒤 더한다는 점을 유형 1 학습지로 연습해 봅시다.',
           st: '분모가 다른 분수의 덧셈 초기 수행에서 분모와 분자를 각각 더하는 오류가 관찰되었으나, 기준량 어림과 막대 모델을 활용한 비계 학습을 통해 통분의 필요성을 인식함.',
         },
         TYPE_2: {
-          fb: '최소공배수 6을 정확히 찾아 통분 방향을 잡은 점이 훌륭해요! 분모에 곱한 수만큼 분자에도 똑같이 곱해 크기가 같은 분수를 만드는 연습을 유형 2 학습지로 해 봅시다.',
+          fb: '최소공배수를 정확히 찾아 통분 방향을 잡은 점이 훌륭해요! 분모에 곱한 수만큼 분자에도 똑같이 곱해 크기가 같은 분수를 만드는 연습을 유형 2 학습지로 해 봅시다.',
           st: '최소공배수를 구해 분모를 같게 만드는 절차는 이해하였으나 분자 변환을 누락하는 오류를 보여, 동치분수 시각 모델 보충 과제를 통해 계산 정확도를 보완함.',
         },
         TYPE_3: {
-          fb: '두 분수를 정확히 통분해 낸 실력이 아주 좋아요! 마지막 덧셈에서는 분모가 조각의 크기(단위)이므로 그대로 두고 분자만 더한다는 점을 유형 3 학습지로 확인해 봅시다.',
-          st: '이분모 분수의 통분 과정은 정확히 수행하였으나 합산 단계에서 분모를 더하는 부분 오류가 나타나, 단위분수 개수 세기 활동을 통해 동분모 덧셈 원리를 정착시킴.',
+          fb: '두 분수를 정확히 통분해 낸 실력이 아주 좋아요! 수직선 그림처럼 분모는 조각의 크기(단위)이므로 그대로 두고 분자만 더한다는 점을 유형 3 학습지로 확인해 봅시다.',
+          st: '이분모 분수의 통분 과정은 정확히 수행하였으나 합산 단계에서 분모를 더하는 부분 오류가 나타나, 수직선 및 단위분수 개수 세기 활동을 통해 동분모 덧셈 원리를 정착시킴.',
         },
       };
       const tpl = (assignedCluster && feedbackByCluster[assignedCluster.clusterId]) || {
@@ -647,4 +1086,93 @@ export function buildDemoStage2AndStage3(parsedAnswers: ParsedStudentAnswer[]) {
   };
 
   return { verifiedStats, remedialPackage };
+}
+
+/**
+ * Simulates a post-remediation retest round for the 12-student demo class:
+ * Mastery jumps from 33.3% (4/12) -> 83.3% (10/12), leaving only 2 students
+ * (학생 05 in TYPE_1, 학생 09 in TYPE_2) needing 2nd-tier 1:1 coaching.
+ */
+export function buildDemoRetestRound(
+  baselineImages: MaskedImageItem[],
+  baselineAnswers: ParsedStudentAnswer[],
+): RetestRoundData {
+  const postAnswers: ParsedStudentAnswer[] = baselineAnswers.map((ans) => {
+    if (ans.anonId === '학생 05') {
+      return {
+        ...ans,
+        transcribedText: '사후 평가: $\\frac{1}{3} + \\frac{1}{4} = \\frac{2}{7}$ (분모끼리 덧셈 잔존)',
+        scoreBand: 'INCORRECT',
+        legibilityConfidence: 'HIGH',
+        initialErrorMemo: '분모끼리·분자끼리 덧셈 습관 잔존 — 1:1 개별 교구 지도 필요',
+      };
+    }
+    if (ans.anonId === '학생 09') {
+      return {
+        ...ans,
+        transcribedText: '사후 평가: $\\frac{1}{3} + \\frac{1}{4} = \\frac{1}{12} + \\frac{1}{12} = \\frac{2}{12}$ (분자 미변환 잔존)',
+        scoreBand: 'PARTIAL',
+        legibilityConfidence: 'HIGH',
+        initialErrorMemo: '통분 분모는 12로 찾았으나 분자 곱셈 누락 재발',
+      };
+    }
+    return {
+      ...ans,
+      transcribedText: '사후 평가: $\\frac{1}{3} + \\frac{1}{4} = \\frac{4}{12} + \\frac{3}{12} = \\frac{7}{12}$ L (완벽 해결)',
+      scoreBand: 'CORRECT',
+      legibilityConfidence: 'HIGH',
+      initialErrorMemo: '',
+    };
+  });
+
+  const rawPost: MisconceptionAnalysisRaw = {
+    overallSummary:
+      '맞춤 보충학습 및 5분 재지도 후 학급 정답률이 33.3%에서 83.3%(10/12명)로 +50.0%p 크게 향상되었습니다. 유형 3은 전원 해소되었으며 2명(학생 05, 학생 09)에 대해 2차 개별 지도를 권장합니다.',
+    fiveMinuteReteachFocus: '잔존 오류 2명 대상 3분 개별 분수 막대 교구 확인',
+    clusters: [
+      {
+        clusterId: 'TYPE_1',
+        rank: 1,
+        title: '통분 없이 분모끼리·분자끼리 덧셈',
+        cognitiveCause: '자연수 덧셈 습관 잔존',
+        studentIds: ['학생 05'],
+        count: 1,
+        percentage: 8.3,
+        representativeExamples: ['$\\frac{1}{3} + \\frac{1}{4} = \\frac{2}{7}$'],
+        teachingPoint: '분수 막대 교구로 직접 겹쳐 보며 1:1 확인',
+      },
+      {
+        clusterId: 'TYPE_2',
+        rank: 2,
+        title: '통분 시 분모만 바꾸고 분자 변환 누락',
+        cognitiveCause: '동치분수 곱셈 화살표 누락',
+        studentIds: ['학생 09'],
+        count: 1,
+        percentage: 8.3,
+        representativeExamples: ['$\\frac{1}{12} + \\frac{1}{12} = \\frac{2}{12}$'],
+        teachingPoint: '분모·분자 화살표 곱셈 3문항 1:1 점검',
+      },
+      {
+        clusterId: 'TYPE_3',
+        rank: 3,
+        title: '통분 완료 후 동분모 덧셈에서 분모 합산',
+        cognitiveCause: '전원 해소됨',
+        studentIds: [],
+        count: 0,
+        percentage: 0,
+        representativeExamples: [],
+        teachingPoint: '전원 해소 완료',
+      },
+    ],
+  };
+
+  const verifiedStats = verifyAndRecomputeStats(postAnswers, rawPost, DEMO_EXAM_CONFIG.questions);
+
+  return {
+    createdAt: Date.now(),
+    images: baselineImages,
+    parsedAnswers: postAnswers,
+    completedBatchIds: ['retest-demo'],
+    verifiedStats,
+  };
 }
