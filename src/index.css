@@ -1,0 +1,158 @@
+@import "tailwindcss";
+@import "katex/dist/katex.min.css";
+
+@layer base {
+  :root {
+    --surface-page: #f7f6f2;
+    --surface-panel: #ffffff;
+    --surface-subtle: #efede7;
+    --border-hairline: #dfdcd3;
+    --border-strong: #c8c3b6;
+    --ink-primary: #1c242b;
+    --ink-secondary: #4a5562;
+    --ink-muted: #6c7682;
+    --accent: #0f5c5c;
+    --accent-hover: #0b4747;
+    --accent-soft: #e6f2f1;
+    --warn: #b45309;
+    --warn-soft: #fef3c7;
+    --danger: #be123c;
+    --danger-soft: #ffe4e6;
+    --ok: #047857;
+    --ok-soft: #d1fae5;
+  }
+
+  html {
+    font-family: "Pretendard Variable", Pretendard, -apple-system, BlinkMacSystemFont, "Apple SD Gothic Neo", "Malgun Gothic", sans-serif;
+    color: var(--ink-primary);
+    background-color: var(--surface-page);
+    caret-color: var(--accent);
+  }
+
+  /* Native modal dialog scroll containment per Modern Web Guidance */
+  dialog:modal {
+    overscroll-behavior: contain;
+  }
+
+  dialog::backdrop {
+    background: rgb(15 23 30 / 0.45);
+    backdrop-filter: blur(2px);
+    overflow: hidden;
+    overscroll-behavior: contain;
+  }
+
+  :focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 2px;
+  }
+}
+
+/* Accessible tab active indicator (WCAG 1.4.1 non-color shape) */
+[role="tab"] {
+  position: relative;
+}
+
+[role="tab"][aria-selected="true"]::after {
+  content: "";
+  position: absolute;
+  inset: auto 0 0;
+  border-block-end: 2.5px solid var(--accent);
+}
+
+/* Responsive table wrapper with sticky headers & container query stacked mode */
+.responsive-table-wrapper {
+  overflow: auto;
+  max-inline-size: 100%;
+  container-type: inline-size;
+}
+
+.responsive-table-wrapper table {
+  border-collapse: separate;
+  border-spacing: 0;
+  inline-size: 100%;
+}
+
+.responsive-table-wrapper thead th {
+  position: sticky;
+  inset-block-start: 0;
+  z-index: 2;
+}
+
+@container (width < 640px) {
+  .responsive-table-wrapper.stack-narrow table,
+  .responsive-table-wrapper.stack-narrow thead,
+  .responsive-table-wrapper.stack-narrow tbody,
+  .responsive-table-wrapper.stack-narrow tr,
+  .responsive-table-wrapper.stack-narrow th,
+  .responsive-table-wrapper.stack-narrow td {
+    display: block;
+  }
+
+  .responsive-table-wrapper.stack-narrow thead {
+    display: none;
+  }
+
+  .responsive-table-wrapper.stack-narrow tbody tr {
+    margin-block-end: 0.875rem;
+    border: 1px solid var(--border-hairline);
+    border-radius: 0.75rem;
+    background: var(--surface-panel);
+    padding: 0.75rem;
+  }
+
+  .responsive-table-wrapper.stack-narrow tbody td[data-label]::before {
+    content: attr(data-label);
+    display: block;
+    font-size: 0.75rem;
+    font-weight: 600;
+    color: var(--ink-muted);
+    margin-block-end: 0.25rem;
+  }
+}
+
+/* KaTeX typography harmony with Korean text */
+.katex {
+  font-size: 1.05em;
+}
+
+.katex-display {
+  margin: 0.65em 0;
+  overflow-x: auto;
+  overflow-y: hidden;
+}
+
+/* A4 Worksheet Print Stylesheet */
+@media print {
+  @page {
+    size: A4 portrait;
+    margin: 14mm 15mm;
+  }
+
+  body {
+    background: #ffffff !important;
+    color: #000000 !important;
+  }
+
+  .no-print {
+    display: none !important;
+  }
+
+  .print-worksheet-sheet {
+    box-shadow: none !important;
+    border: none !important;
+    padding: 0 !important;
+    margin: 0 !important;
+    max-width: none !important;
+    width: 100% !important;
+  }
+
+  .print-avoid-break {
+    break-inside: avoid;
+    page-break-inside: avoid;
+  }
+
+  .print-page-break {
+    break-before: page;
+    page-break-before: always;
+  }
+}

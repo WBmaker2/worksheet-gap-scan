@@ -1,0 +1,348 @@
+import type { MaskedImageItem, MaskPresetId, MaskRect } from '../../types/worksheet';
+
+export const MAX_LONG_EDGE_PX = 1600;
+export const DEFAULT_JPEG_QUALITY = 0.82;
+export const MAX_INLINE_BATCH_BYTES = 18 * 1024 * 1024; // Safety headroom under 20 MB official limit
+
+export const MASK_PRESETS: Record<MaskPresetId, { label: string; rect: MaskRect }> = {
+  'top-right': {
+    label: '우상단 25×12%',
+    rect: { nx: 0.73, ny: 0.02, nw: 0.25, nh: 0.12 },
+  },
+  'top-left': {
+    label: '좌상단 25×12%',
+    rect: { nx: 0.02, ny: 0.02, nw: 0.25, nh: 0.12 },
+  },
+  'top-full': {
+    label: '상단 전체 15%',
+    rect: { nx: 0.0, ny: 0.0, nw: 1.0, nh: 0.15 },
+  },
+  none: {
+    label: '가림막 없음',
+    rect: { nx: 0, ny: 0, nw: 0, nh: 0 },
+  },
+};
+
+export function clampNormalizedRect(rect: MaskRect): MaskRect {
+  const nx = Math.min(1, Math.max(0, Number.isFinite(rect.nx) ? rect.nx : 0));
+  const ny = Math.min(1, Math.max(0, Number.isFinite(rect.ny) ? rect.ny : 0));
+  const nw = Math.min(1 - nx, Math.max(0, Number.isFinite(rect.nw) ? rect.nw : 0));
+  const nh = Math.min(1 - ny, Math.max(0, Number.isFinite(rect.nh) ? rect.nh : 0));
+  return { nx, ny, nw, nh };
+}
+
+export function computeScaledDimensions(
+  sourceWidth: number,
+  sourceHeight: number,
+  maxLongEdge = MAX_LONG_EDGE_PX,
+): { width: number; height: number } {
+  if (sourceWidth <= 0 || sourceHeight <= 0) {
+    return { width: 1, height: 1 };
+  }
+  const longEdge = Math.max(sourceWidth, sourceHeight);
+  if (longEdge <= maxLongEdge) {
+    return { width: Math.round(sourceWidth), height: Math.round(sourceHeight) };
+  }
+  const ratio = maxLongEdge / longEdge;
+  return {
+    width: Math.max(1, Math.round(sourceWidth * ratio)),
+    height: Math.max(1, Math.round(sourceHeight * ratio)),
+  };
+}
+
+export interface PixelRect {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
+export function computePixelMaskRect(
+  imageWidth: number,
+  imageHeight: number,
+  normalizedRect: MaskRect,
+): PixelRect {
+  const clamped = clampNormalizedRect(normalizedRect);
+  const x = Math.floor(clamped.nx * imageWidth);
+  const y = Math.floor(clamped.ny * imageHeight);
+  const width = Math.ceil(clamped.nw * imageWidth);
+  const height = Math.ceil(clamped.nh * imageHeight);
+  return {
+    x: Math.min(imageWidth, Math.max(0, x)),
+    y: Math.min(imageHeight, Math.max(0, y)),
+    width: Math.min(imageWidth - x, Math.max(0, width)),
+    height: Math.min(imageHeight - y, Math.max(0, height)),
+  };
+}
+
+/**
+ * Applies opaque black (#000000) mask directly on RGBA pixel buffer.
+ * Works identically in browser Canvas and unit tests without canvas binaries.
+ */
+export function applyOpaqueBlackMaskToBuffer(
+  rgba: Uint8ClampedArray,
+  imageWidth: number,
+  imageHeight: number,
+  normalizedRect: MaskRect,
+): PixelRect {
+  const px = computePixelMaskRect(imageWidth, imageHeight, normalizedRect);
+  for (let row = px.y; row < px.y + px.height; row++) {
+    for (let col = px.x; col < px.x + px.width; col++) {
+      const offset = (row * imageWidth + col) * 4;
+      rgba[offset] = 0;
+      rgba[offset + 1] = 0;
+      rgba[offset + 2] = 0;
+      rgba[offset + 3] = 255;
+    }
+  }
+  return px;
+}
+
+/**
+ * Enhances faint pencil strokes by increasing contrast & gentle gamma tightening.
+ * contrastPercent in [0, 60] (e.g., 20 = +20% contrast boost).
+ */
+export function applyPencilContrastToBuffer(
+  rgba: Uint8ClampedArray,
+  contrastPercent: number,
+): void {
+  if (contrastPercent <= 0) return;
+  const factor = 1 + contrastPercent / 100;
+  const gamma = 1 + (contrastPercent / 100) * 0.25;
+  for (let i = 0; i < rgba.length; i += 4) {
+    for (let c = 0; c < 3; c++) {
+      const normalized = rgba[i + c] / 255;
+      const gammaCorrected = Math.pow(normalized, gamma) * 255;
+      const contrasted = (gammaCorrected - 128) * factor + 128;
+      rgba[i + c] = Math.max(0, Math.min(255, Math.round(contrasted)));
+    }
+  }
+}
+
+export function estimateBase64ByteSize(base64: string): number {
+  const clean = base64.replace(/^data:[^;]+;base64,/, '');
+  const padding = clean.endsWith('==') ? 2 : clean.endsWith('=') ? 1 : 0;
+  return Math.max(0, Math.floor((clean.length * 3) / 4) - padding);
+}
+
+function loadImageElement(src: string): Promise<HTMLImageElement> {
+  return new Promise((resolve, reject) => {
+    const img = new Image();
+    img.onload = () => resolve(img);
+    img.onerror = () => reject(new Error('이미지 파일을 불러오지 못했습니다.'));
+    img.src = src;
+  });
+}
+
+/**
+ * Reads an uploaded image File into an EXIF-oriented normalized data URL
+ * so smartphones' rotated shots display upright before masking.
+ */
+export async function readImageFileToDataUrl(
+  file: File,
+): Promise<{ dataUrl: string; width: number; height: number }> {
+  if (typeof createImageBitmap === 'function') {
+    try {
+      const bitmap = await createImageBitmap(file, {
+        imageOrientation: 'from-image',
+      });
+      const scaled = computeScaledDimensions(bitmap.width, bitmap.height, MAX_LONG_EDGE_PX);
+      const canvas = document.createElement('canvas');
+      canvas.width = scaled.width;
+      canvas.height = scaled.height;
+      const ctx = canvas.getContext('2d');
+      if (ctx) {
+        ctx.fillStyle = '#ffffff';
+        ctx.fillRect(0, 0, scaled.width, scaled.height);
+        ctx.drawImage(bitmap, 0, 0, scaled.width, scaled.height);
+        bitmap.close();
+        return {
+          dataUrl: canvas.toDataURL('image/jpeg', 0.9),
+          width: scaled.width,
+          height: scaled.height,
+        };
+      }
+      bitmap.close();
+    } catch {
+      // Fallback to FileReader below
+    }
+  }
+
+  const rawDataUrl = await new Promise<string>((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result));
+    reader.onerror = () => reject(new Error('파일을 읽는 중 오류가 발생했습니다.'));
+    reader.readAsDataURL(file);
+  });
+
+  const img = await loadImageElement(rawDataUrl);
+  const scaled = computeScaledDimensions(img.naturalWidth, img.naturalHeight, MAX_LONG_EDGE_PX);
+  const canvas = document.createElement('canvas');
+  canvas.width = scaled.width;
+  canvas.height = scaled.height;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) {
+    return { dataUrl: rawDataUrl, width: img.naturalWidth, height: img.naturalHeight };
+  }
+  ctx.fillStyle = '#ffffff';
+  ctx.fillRect(0, 0, scaled.width, scaled.height);
+  ctx.drawImage(img, 0, 0, scaled.width, scaled.height);
+  return {
+    dataUrl: canvas.toDataURL('image/jpeg', 0.9),
+    width: scaled.width,
+    height: scaled.height,
+  };
+}
+
+/**
+ * Converts a multi-page PDF file into individual page images locally using pdfjs-dist.
+ */
+export async function convertPdfFileToImages(
+  file: File,
+): Promise<Array<{ dataUrl: string; width: number; height: number; pageLabel: string }>> {
+  const pdfjs = await import('pdfjs-dist');
+  // Use bundled worker URL resolved by Vite
+  const workerUrl = new URL(
+    'pdfjs-dist/build/pdf.worker.min.mjs',
+    import.meta.url,
+  ).toString();
+  pdfjs.GlobalWorkerOptions.workerSrc = workerUrl;
+
+  const arrayBuffer = await file.arrayBuffer();
+  const pdfDoc = await pdfjs.getDocument({ data: arrayBuffer }).promise;
+  const results: Array<{ dataUrl: string; width: number; height: number; pageLabel: string }> = [];
+
+  for (let pageNum = 1; pageNum <= pdfDoc.numPages; pageNum++) {
+    const page = await pdfDoc.getPage(pageNum);
+    const baseViewport = page.getViewport({ scale: 1 });
+    const scale = Math.min(
+      2.2,
+      MAX_LONG_EDGE_PX / Math.max(baseViewport.width, baseViewport.height),
+    );
+    const viewport = page.getViewport({ scale });
+    const canvas = document.createElement('canvas');
+    canvas.width = Math.round(viewport.width);
+    canvas.height = Math.round(viewport.height);
+    const ctx = canvas.getContext('2d');
+    if (!ctx) continue;
+
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+    await page.render({ canvasContext: ctx, viewport }).promise;
+    results.push({
+      dataUrl: canvas.toDataURL('image/jpeg', 0.9),
+      width: canvas.width,
+      height: canvas.height,
+      pageLabel: `${file.name}_p${pageNum}`,
+    });
+  }
+
+  return results;
+}
+
+export interface ProcessMaskedSheetOptions {
+  sourceDataUrl: string;
+  maskRect: MaskRect;
+  rotationDeg: 0 | 90 | 180 | 270;
+  contrastBoost: number;
+  maxLongEdge?: number;
+  jpegQuality?: number;
+}
+
+export interface ProcessedMaskedSheetResult {
+  maskedDataUrl: string;
+  maskedBase64Jpeg: string;
+  maskedWidth: number;
+  maskedHeight: number;
+  maskedByteSize: number;
+}
+
+/**
+ * Renders the rotated, resized (<=1600px), contrast-enhanced, and strictly
+ * opaque-black (#000000) name-masked JPEG in local browser Canvas.
+ */
+export async function processMaskedSheet(
+  options: ProcessMaskedSheetOptions,
+): Promise<ProcessedMaskedSheetResult> {
+  const {
+    sourceDataUrl,
+    maskRect,
+    rotationDeg,
+    contrastBoost,
+    maxLongEdge = MAX_LONG_EDGE_PX,
+    jpegQuality = DEFAULT_JPEG_QUALITY,
+  } = options;
+
+  const img = await loadImageElement(sourceDataUrl);
+  const swapAxes = rotationDeg === 90 || rotationDeg === 270;
+  const rawW = swapAxes ? img.naturalHeight : img.naturalWidth;
+  const rawH = swapAxes ? img.naturalWidth : img.naturalHeight;
+  const { width, height } = computeScaledDimensions(rawW, rawH, maxLongEdge);
+
+  const canvas = document.createElement('canvas');
+  canvas.width = width;
+  canvas.height = height;
+  const ctx = canvas.getContext('2d', { willReadFrequently: true });
+  if (!ctx) {
+    throw new Error('브라우저 Canvas 2D 컨텍스트를 생성할 수 없습니다.');
+  }
+
+  ctx.fillStyle = '#ffffff';
+  ctx.fillRect(0, 0, width, height);
+
+  ctx.save();
+  ctx.translate(width / 2, height / 2);
+  ctx.rotate((rotationDeg * Math.PI) / 180);
+  const drawW = swapAxes ? height : width;
+  const drawH = swapAxes ? width : height;
+  ctx.drawImage(img, -drawW / 2, -drawH / 2, drawW, drawH);
+  ctx.restore();
+
+  if (contrastBoost > 0) {
+    const imgData = ctx.getImageData(0, 0, width, height);
+    applyPencilContrastToBuffer(imgData.data, contrastBoost);
+    ctx.putImageData(imgData, 0, 0);
+  }
+
+  // Strictly burn opaque black (#000000) mask rectangle into pixels
+  const pxRect = computePixelMaskRect(width, height, maskRect);
+  if (pxRect.width > 0 && pxRect.height > 0) {
+    ctx.fillStyle = '#000000';
+    ctx.fillRect(pxRect.x, pxRect.y, pxRect.width, pxRect.height);
+  }
+
+  const maskedDataUrl = canvas.toDataURL('image/jpeg', jpegQuality);
+  const maskedBase64Jpeg = maskedDataUrl.replace(/^data:image\/jpeg;base64,/, '');
+  const maskedByteSize = estimateBase64ByteSize(maskedBase64Jpeg);
+
+  return {
+    maskedDataUrl,
+    maskedBase64Jpeg,
+    maskedWidth: width,
+    maskedHeight: height,
+    maskedByteSize,
+  };
+}
+
+export async function reprocessAllSheets(
+  items: MaskedImageItem[],
+  globalMaskRect: MaskRect,
+  contrastBoost: number,
+): Promise<MaskedImageItem[]> {
+  const updated: MaskedImageItem[] = [];
+  for (const item of items) {
+    const effectiveMask = item.customMaskRect ?? globalMaskRect;
+    const processed = await processMaskedSheet({
+      sourceDataUrl: item.sourceDataUrl,
+      maskRect: effectiveMask,
+      rotationDeg: item.rotationDeg,
+      contrastBoost,
+    });
+    updated.push({
+      ...item,
+      ...processed,
+    });
+  }
+  return updated;
+}
