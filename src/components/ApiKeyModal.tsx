@@ -92,7 +92,7 @@ export function ApiKeyModal({
           </div>
           <ul className="list-disc space-y-1 pl-4">
             <li>
-              API 키는 교사 브라우저의 <code className="font-mono">localStorage</code>에만 저장되며
+              API 키는 현재 창에만 보관되고 창을 닫으면 자동으로 지워지며
               별도 백엔드 서버로 전송되지 않습니다.
             </li>
             <li>

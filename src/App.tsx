@@ -179,7 +179,7 @@ export function App() {
     setApiKey(nextKey);
     showToast(
       nextKey
-        ? 'Gemini API 키가 로컬 브라우저에 저장되었습니다.'
+        ? 'Gemini API 키를 저장했습니다. 창을 닫으면 자동으로 지워집니다.'
         : 'API 키가 해제되었습니다.',
     );
   };

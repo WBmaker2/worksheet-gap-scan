@@ -144,7 +144,14 @@ export function normalizeSession(raw: unknown): WorksheetSession {
 
 export function loadStoredApiKey(): string {
   try {
-    return localStorage.getItem(API_KEY_STORAGE_KEY)?.trim() ?? '';
+    const sessionKey = sessionStorage.getItem(API_KEY_STORAGE_KEY);
+    const legacyKey = localStorage.getItem(API_KEY_STORAGE_KEY);
+    if (legacyKey !== null) {
+      // 예전 버전이 계속 남겨 둔 키는 현재 창으로 옮기고 지운다.
+      if (!sessionKey) sessionStorage.setItem(API_KEY_STORAGE_KEY, legacyKey);
+      localStorage.removeItem(API_KEY_STORAGE_KEY);
+    }
+    return (sessionKey || legacyKey || '').trim();
   } catch {
     return '';
   }
@@ -153,10 +160,11 @@ export function loadStoredApiKey(): string {
 export function saveStoredApiKey(apiKey: string): void {
   try {
     const trimmed = apiKey.trim();
+    localStorage.removeItem(API_KEY_STORAGE_KEY);
     if (trimmed) {
-      localStorage.setItem(API_KEY_STORAGE_KEY, trimmed);
+      sessionStorage.setItem(API_KEY_STORAGE_KEY, trimmed);
     } else {
-      localStorage.removeItem(API_KEY_STORAGE_KEY);
+      sessionStorage.removeItem(API_KEY_STORAGE_KEY);
     }
   } catch {
     // Ignore storage quota / private mode errors
@@ -166,6 +174,7 @@ export function saveStoredApiKey(apiKey: string): void {
 export function clearStoredApiKey(): void {
   try {
     localStorage.removeItem(API_KEY_STORAGE_KEY);
+    sessionStorage.removeItem(API_KEY_STORAGE_KEY);
   } catch {
     // Ignore
   }
