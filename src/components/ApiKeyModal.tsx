@@ -12,12 +12,13 @@ import {
   X,
 } from 'lucide-react';
 import { testGeminiConnection } from '../services/gemini/geminiClient';
+import { loadPublicPcMode } from '../services/storage/sessionDb';
 import { NativeDialog } from './common/NativeDialog';
 
 interface ApiKeyModalProps {
   open: boolean;
   apiKey: string;
-  onSaveKey: (key: string) => void;
+  onSaveKey: (key: string, publicPc: boolean) => void;
   onClearKey: () => void;
   onClose: () => void;
 }
@@ -30,6 +31,7 @@ export function ApiKeyModal({
   onClose,
 }: ApiKeyModalProps) {
   const [draftKey, setDraftKey] = useState(apiKey);
+  const [publicPc, setPublicPc] = useState(loadPublicPcMode);
   const [showKey, setShowKey] = useState(false);
   const [testing, setTesting] = useState(false);
   const [testResult, setTestResult] = useState<
@@ -50,7 +52,7 @@ export function ApiKeyModal({
   };
 
   const handleSave = () => {
-    onSaveKey(draftKey.trim());
+    onSaveKey(draftKey.trim(), publicPc);
     onClose();
   };
 
@@ -92,7 +94,7 @@ export function ApiKeyModal({
           </div>
           <ul className="list-disc space-y-1 pl-4">
             <li>
-              API 키는 현재 창에만 보관되고 창을 닫으면 자동으로 지워지며
+              API 키는 교사 브라우저에만 저장되며
               별도 백엔드 서버로 전송되지 않습니다.
             </li>
             <li>
@@ -150,6 +152,21 @@ export function ApiKeyModal({
             </a>
           </div>
         </div>
+
+        <label className="flex cursor-pointer items-start gap-2.5 rounded-lg border border-[#dfdcd3] bg-[#f7f6f2] p-3">
+          <input
+            type="checkbox"
+            checked={publicPc}
+            onChange={(e) => setPublicPc(e.target.checked)}
+            className="mt-0.5 h-4 w-4 shrink-0 accent-[#0f5c5c]"
+          />
+          <span className="text-xs">
+            <strong className="text-[#1c242b]">공용 PC (창을 닫으면 API 키 자동 삭제)</strong>
+            <span className="mt-0.5 block text-[11px] text-[#6c7682]">
+              체크하지 않으면 이 브라우저에 키를 계속 기억합니다.
+            </span>
+          </span>
+        </label>
 
         {testResult && (
           <div

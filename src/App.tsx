@@ -174,12 +174,12 @@ export function App() {
     };
   }, [session, refreshSavedSessions]);
 
-  const handleSaveApiKey = (nextKey: string) => {
-    saveStoredApiKey(nextKey);
+  const handleSaveApiKey = (nextKey: string, publicPc: boolean) => {
+    saveStoredApiKey(nextKey, publicPc);
     setApiKey(nextKey);
     showToast(
       nextKey
-        ? 'Gemini API 키를 저장했습니다. 창을 닫으면 자동으로 지워집니다.'
+        ? 'Gemini API 키를 저장했습니다.'
         : 'API 키가 해제되었습니다.',
     );
   };
