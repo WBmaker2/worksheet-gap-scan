@@ -16,6 +16,7 @@ const SESSIONS_STORE = 'sessions';
 const RUBRIC_LIBRARY_STORE = 'rubricLibrary';
 const CUSTOM_STANDARDS_STORE = 'customStandards';
 const API_KEY_STORAGE_KEY = 'worksheet_gap_scan_gemini_api_key';
+const PUBLIC_PC_STORAGE = 'worksheet_gap_scan_public_pc';
 
 interface WorksheetDbSchema extends DBSchema {
   sessions: {
@@ -142,22 +143,32 @@ export function normalizeSession(raw: unknown): WorksheetSession {
   };
 }
 
+/** 공용 PC를 체크하면 창을 닫을 때 키를 지우고, 아니면 이 브라우저에 계속 기억한다. */
+export function loadPublicPcMode(): boolean {
+  try {
+    return localStorage.getItem(PUBLIC_PC_STORAGE) === 'true';
+  } catch {
+    return false;
+  }
+}
+
 export function loadStoredApiKey(): string {
   try {
+    const sessionKey = sessionStorage.getItem(API_KEY_STORAGE_KEY)?.trim();
+    if (sessionKey) return sessionKey;
     return localStorage.getItem(API_KEY_STORAGE_KEY)?.trim() ?? '';
   } catch {
     return '';
   }
 }
 
-export function saveStoredApiKey(apiKey: string): void {
+export function saveStoredApiKey(apiKey: string, publicPc = loadPublicPcMode()): void {
   try {
     const trimmed = apiKey.trim();
-    if (trimmed) {
-      localStorage.setItem(API_KEY_STORAGE_KEY, trimmed);
-    } else {
-      localStorage.removeItem(API_KEY_STORAGE_KEY);
-    }
+    localStorage.setItem(PUBLIC_PC_STORAGE, publicPc ? 'true' : 'false');
+    localStorage.removeItem(API_KEY_STORAGE_KEY);
+    sessionStorage.removeItem(API_KEY_STORAGE_KEY);
+    if (trimmed) (publicPc ? sessionStorage : localStorage).setItem(API_KEY_STORAGE_KEY, trimmed);
   } catch {
     // Ignore storage quota / private mode errors
   }
@@ -166,6 +177,7 @@ export function saveStoredApiKey(apiKey: string): void {
 export function clearStoredApiKey(): void {
   try {
     localStorage.removeItem(API_KEY_STORAGE_KEY);
+    sessionStorage.removeItem(API_KEY_STORAGE_KEY);
   } catch {
     // Ignore
   }
